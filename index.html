@@ -8466,7 +8466,8 @@ function sopCompute(E){
     var g = by[code], tt = sopTax(code) || { label: code || '(no tax type)', bt_label: 'rvat', bt_rate: 0, ewt_rate: 0, divisor: 1 };
     var base = r2(g.gross - g.und - g.cm), div = Number(tt.divisor) || 1;
     return { code: code, label: tt.label, bt_label: tt.bt_label || 'rvat', bt_rate: Number(tt.bt_rate) || 0, ewt_rate: Number(tt.ewt_rate) || 0, divisor: div,
-      base: base, bt: r2(base * (Number(tt.bt_rate) || 0) / 100 / div), ewt: r2(base * (Number(tt.ewt_rate) || 0) / 100 / div) };
+      base: base, bt: r2(base * (Number(tt.bt_rate) || 0) / 100 / div), ewt: r2(base * (Number(tt.ewt_rate) || 0) / 100 / div),
+      gross: r2(g.gross), und: r2(g.und), cm: r2(g.cm) };
   });
   t.vat = r2(t.taxes.reduce(function(a, x){ return a + x.bt; }, 0));
   t.ewt = r2(t.taxes.reduce(function(a, x){ return a + x.ewt; }, 0));
@@ -9219,14 +9220,46 @@ var SOP_PRINT_CSS =
   '.dv td.sigbox{vertical-align:middle !important;text-align:center;padding:4px 6px !important}.dv td.sigbox .sig{margin-top:6px}' +
   '.dv .ft{display:flex;justify-content:space-between;font-size:8pt;margin-top:14px}';
 
+// MIXED VAT: the PO has VATable lines AND VAT-exempt lines (and nothing else) → the SOP / DV show
+// VATABLE and VAT-EXEMPT each with its own undelivered / credit memo, then the total
+function sopVatKind(x){ var dv = Number(x.divisor) || 1; return dv > 1 ? 'VAT' : (!Number(x.bt_rate) ? 'EXEMPT' : 'OTHER'); }
+function sopMixed(t){
+  var tx = t.taxes || [];
+  if (tx.length < 2 || tx.some(function(x){ return x.gross == null; })) return null;
+  var k = tx.map(sopVatKind);
+  if (k.indexOf('OTHER') !== -1 || k.indexOf('VAT') === -1 || k.indexOf('EXEMPT') === -1) return null;
+  var grp = function(kind){ var a = tx.filter(function(x){ return sopVatKind(x) === kind; });
+    var o = { gross: 0, und: 0, cm: 0, base: 0 }; a.forEach(function(x){ o.gross += x.gross; o.und += x.und; o.cm += x.cm; o.base += x.base; });
+    Object.keys(o).forEach(function(n){ o[n] = r2(o[n]); }); return o; };
+  return { vat: grp('VAT'), ex: grp('EXEMPT') };
+}
+// SOP page 1 rows of one part (VATABLE / VAT-EXEMPT): amount, less undelivered, less credit memo, net
+function sopMixBlock(g, label, undLbl, f){
+  var M = sopMoney, less = r2(g.und + g.cm);
+  return '<tr><td colspan="5">' + label + '</td><td></td><td class="amt">' + M(g.gross, false) + '</td></tr>' +
+    '<tr><td colspan="5">' + undLbl + '</td><td class="r">' + (g.und ? M(g.und) : '') + '</td><td></td></tr>' +
+    '<tr><td colspan="5">LESS: CREDIT MEMO' + (g.cm && f.cmRef ? ' <span style="font-size:7.5pt">(' + esc(f.cmRef) + ')</span>' : '') + '</td><td class="r">' + (g.cm ? M(g.cm) : '') + '</td><td class="amt ul">' + M(less) + '</td></tr>' +
+    '<tr><td colspan="6"></td><td class="amt">' + M(r2(g.gross - less), false) + '</td></tr>';
+}
+// DV breakdown rows of one part
+function sopMixDv(g, label){
+  var M = sopMoney;
+  return '<tr><td>' + label + '</td><td class="r">' + M(g.gross, false) + '</td><td></td></tr>' +
+    '<tr><td>Less: Undelivered</td><td class="r">' + M(g.und) + '</td><td></td></tr>' +
+    '<tr><td style="padding-left:40px">Credit memo</td><td class="r ul">' + M(g.cm) + '</td><td class="r ul">' + M(r2(g.gross - g.und - g.cm), false) + '</td></tr>';
+}
 function renderSopDoc(d){
   var t = d.t, f = d.f, set = d.set || {}, M = sopMoney;
-  // withholding lines, one per tax type and tax
-  var many = (t.taxes || []).length > 1, tl = [];
-  (t.taxes || []).forEach(function(x){
-    var tag = many ? ' (' + String(x.label).replace(/\s*\(.*\)\s*$/, '') + ')' : '';
+  var mix = sopMixed(t);
+  // withholding lines, one per tax type and tax (mixed VAT: VATable first, then VAT-exempt)
+  var many = (t.taxes || []).length > 1 && !mix, tl = [];
+  var taxList = (t.taxes || []).slice();
+  if (mix) taxList.sort(function(a, b){ return (sopVatKind(a) === 'VAT' ? 0 : 1) - (sopVatKind(b) === 'VAT' ? 0 : 1); });
+  taxList.forEach(function(x){
+    var tag = many ? ' (' + String(x.label).replace(/\s*\(.*\)\s*$/, '') + ')' : '', ex = mix && sopVatKind(x) === 'EXEMPT';
     if (x.bt_rate) tl.push({ base: x.base, rate: sopRateLbl(x.bt_rate, x.divisor).replace(/\/1$/, ''), val: x.bt, dv: x.bt_rate + '% ' + x.bt_label + tag, tag: x.label });
-    if (x.ewt_rate) tl.push({ base: x.base, rate: sopRateLbl(x.ewt_rate, x.divisor).replace(/\/1$/, ''), val: x.ewt, dv: x.ewt_rate + '% exp. w/tax' + tag, tag: x.label });
+    if (x.ewt_rate) tl.push({ base: x.base, rate: ex ? ((Number(x.ewt_rate) || 0) / 100).toFixed(2) : sopRateLbl(x.ewt_rate, x.divisor).replace(/\/1$/, ''), val: x.ewt,
+                              dv: x.ewt_rate + (ex ? '% Vat Exempt' : '% exp. w/tax' + tag), tag: x.label });
   });
   if (!tl.length) tl.push({ base: t.total, rate: '', val: 0, dv: 'withholding tax', tag: '' });
   var whtRows = tl.map(function(x, i){ var last = i === tl.length - 1;
@@ -9236,7 +9269,7 @@ function renderSopDoc(d){
     return '<tr><td' + (i ? ' style="padding-left:40px"' : '') + '>' + (i ? '' : 'Less: ') + esc(x.dv) + '</td><td class="r' + (last ? ' ul' : '') + '">' + M(x.val) + '</td><td class="r' + (last ? ' ul' : '') + '">' + (last ? M(t.tax) : '') + '</td></tr>'; }).join('');
   // ── page 1: SUMMARY OF PAYMENT
   var nU = (d.pen || []).filter(function(p){ return p.kind === 'UNDELIVERED'; }).length, nL = (d.pen || []).length - nU;
-  var items = t.items, minRows = Math.max(3, 15 - Math.max(0, tl.length - 2) - Math.max(0, nU - 4) - Math.max(0, nL - 7));
+  var items = t.items, minRows = Math.max(3, 15 - Math.max(0, tl.length - 2) - Math.max(0, nU - 4) - Math.max(0, nL - 7) - (mix ? 6 : 0));
   var proj = f.proj || t.project || '';
   if (proj) minRows = Math.max(3, minRows - Math.ceil(proj.length / 70) - 1);
   var nGrp = items.filter(function(i, ix){ return i.group && (ix === 0 || items[ix - 1].group !== i.group); }).length;
@@ -9265,8 +9298,9 @@ function renderSopDoc(d){
       '<tr><td>DELIVERED AT:</td><td colspan="6">' + esc(set.sop_delivered_at || 'SPMC MMS') + '</td></tr>' +
       '<tr><td>DELIVERED ON:</td><td colspan="6" style="white-space:normal">' + esc(sopUniq(String(f.delOn || '').split(/\s*[,;]\s*/)).join(', ')) + '</td></tr>' +
       '<tr><td colspan="7" style="height:6px"></td></tr><tr class="ln2"><td colspan="7"></td></tr>' +
+      (mix ? sopMixBlock(mix.vat, 'VATABLE', 'LESS: UNDELIVERED ITEM/S', f) + '<tr><td colspan="7" style="height:6px"></td></tr>' + sopMixBlock(mix.ex, 'VAT-EXEMPT', 'LESS: UNDELIVERED ITEMS', f) :
       '<tr><td colspan="6">LESS: UNDELIVERED ITEMS</td><td class="amt">' + M(t.undelivered) + '</td></tr>' +
-      '<tr><td colspan="6">LESS: CREDIT MEMO' + (f.cmRef ? ' <span style="font-size:7.5pt">(' + esc(f.cmRef) + ')</span>' : '') + '</td><td class="amt">' + M(t.credit_memo) + '</td></tr>' +
+      '<tr><td colspan="6">LESS: CREDIT MEMO' + (f.cmRef ? ' <span style="font-size:7.5pt">(' + esc(f.cmRef) + ')</span>' : '') + '</td><td class="amt">' + M(t.credit_memo) + '</td></tr>') +
       '<tr><td colspan="6">TOTAL AMOUNT</td><td class="amt b bt">' + M(t.total, false) + '</td></tr>' +
       whtRows +
       '<tr><td colspan="6"></td><td class="amt b">' + M(t.after_tax, false) + '</td></tr>' +
@@ -9283,10 +9317,11 @@ function renderSopDoc(d){
 
   // ── page 2: DISBURSEMENT VOUCHER
   var particulars = 'Payment for ' + sopProper(f.cls || '') + ' furnished this hospital as per invoice nos. ' + (f.inv || '') + ', dated ' + (f.invD || '') + ' and other supporting papers hereto attached.';
-  var brk = '<table class="brk' + (tl.length > 2 ? ' many' : '') + '"><colgroup><col style="width:42%"><col style="width:24%"><col style="width:34%"></colgroup>' +
+  var brk = '<table class="brk' + (tl.length > 2 || mix ? ' many' : '') + '"><colgroup><col style="width:42%"><col style="width:24%"><col style="width:34%"></colgroup>' +
     '<tr><td class="b">Total Amount of P.O</td><td></td><td class="r b">' + M(t.po_total, false) + '</td></tr>' +
+    (mix ? sopMixDv(mix.vat, 'VAT') + '<tr><td colspan="3" style="height:10px"></td></tr>' + sopMixDv(mix.ex, 'VAT-EXEMPT') :
     '<tr><td>Less: Undelivered</td><td class="r">' + M(t.undelivered) + '</td><td></td></tr>' +
-    '<tr><td style="padding-left:40px">Credit Memo</td><td class="r ul">' + M(t.credit_memo) + '</td><td class="r ul">' + M(r2(t.undelivered + t.credit_memo)) + '</td></tr>' +
+    '<tr><td style="padding-left:40px">Credit Memo</td><td class="r ul">' + M(t.credit_memo) + '</td><td class="r ul">' + M(r2(t.undelivered + t.credit_memo)) + '</td></tr>') +
     '<tr><td></td><td></td><td class="r">' + M(t.total, false) + '</td></tr>' +
     dvTaxRows +
     '<tr><td></td><td></td><td class="r b">' + M(t.after_tax, false) + '</td></tr>' +
@@ -9306,7 +9341,7 @@ function renderSopDoc(d){
     '<tr><td class="lbl">Payee</td><td colspan="6" class="c b" style="font-size:12pt">' + esc(d.supplier) + '</td><td colspan="2" class="c sm">TIN/Employee No.:</td><td class="sm">ORS/BURS No.:</td></tr>' +
     '<tr><td class="lbl">Address</td><td colspan="6" class="c b" style="font-size:7pt">' + esc(f.addr || '') + '</td><td colspan="2" class="c b" style="font-family:Arial;font-size:9pt">' + esc(f.tin || '') + '</td><td></td></tr>' +
     '<tr><td colspan="6" class="c b">Particulars</td><td class="c sm">Responsibility Center</td><td class="c sm">MFO/PAP</td><td colspan="2" class="c sm">Amount</td></tr>' +
-    '<tr><td colspan="6" class="part" style="height:' + (330 - Math.max(0, tl.length - 2) * 18) + 'px">' + esc(particulars) + brk + '</td><td></td><td></td><td colspan="2" class="amt">' + M(t.net, false) + '</td></tr>' +
+    '<tr><td colspan="6" class="part" style="height:' + (330 - Math.max(0, tl.length - 2) * 18 - (mix ? 40 : 0)) + 'px">' + esc(particulars) + brk + '</td><td></td><td></td><td colspan="2" class="amt">' + M(t.net, false) + '</td></tr>' +
     '<tr><td colspan="4" class="b" style="font-family:Calibri,Arial;font-size:10.5pt">PO#' + esc(d.po) + ' DTD ' + esc(d.poDate) + '</td><td colspan="2" class="b" style="font-family:Calibri,Arial">Amount</td><td colspan="2"></td><td colspan="2" class="amt" style="font-size:13pt">' + M(t.net, false) + '</td></tr>' +
     '<tr><td class="b">A.</td><td colspan="9" class="sm">Certified: Expenses/Cash Advance necessary, lawful and incurred under my direct supervision.</td></tr>' +
     '<tr><td colspan="10" style="height:52px;vertical-align:bottom;border-bottom:0"><div class="sig" style="margin-left:25%;width:45%;border-bottom:1px solid #000;text-decoration:none">' + esc(set.sop_sig_a_name || '') + '</div><div class="pos" style="margin-left:25%;width:45%">' + esc(set.sop_sig_a_pos || '') + '</div></td></tr>' +
