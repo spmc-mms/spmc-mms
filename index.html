@@ -2191,6 +2191,7 @@ function pcScRender(){
     '<div class="ap-f" style="min-width:300px;flex:1"><label>Item — search code or description</label><input type="text" id="pcAddCode" list="pcItemList" oninput="pcAddDesc()" placeholder="Type to search…"/><div class="ap-ro" id="pcAddDescTxt" style="margin-top:3px;min-height:1em"></div></div>' +
     '<div class="ap-f" style="min-width:150px;max-width:170px"><label>Expiry date</label><input type="date" id="pcAddExp"/></div>' +
     '<label style="display:flex;gap:5px;align-items:center;font-size:.8rem;margin-bottom:26px"><input type="checkbox" id="pcAddNoExp" onchange="document.getElementById(\'pcAddExp\').disabled=this.checked;if(this.checked)document.getElementById(\'pcAddExp\').value=\'\'"/> No expiry</label>' +
+    '<label style="display:flex;gap:5px;align-items:center;font-size:.8rem;margin-bottom:26px" title="The qty is Advance stock (not on a PO yet)"><input type="checkbox" id="pcAddAdv"/> Advance</label>' +
     '<div class="ap-f" style="min-width:100px;max-width:120px"><label>Pre-count</label><input type="number" id="pcAddQty" min="0" step="any" onkeydown="if(event.key===\'Enter\')pcScAdd()"/></div>' +
     '<div class="ap-f" style="min-width:150px"><label>Remarks</label><input type="text" id="pcAddRem" onkeydown="if(event.key===\'Enter\')pcScAdd()"/></div>' +
     '<button class="ap-btn" onclick="pcScAdd()" style="margin-bottom:22px">+ Add</button></div>';
@@ -2203,7 +2204,7 @@ function pcScRender(){
       return '<tr data-f="' + esc((r.item_code + ' ' + (r.description || '')).toLowerCase()) + '"' + (r.isNew ? ' style="background:#eef8f1"' : '') + '><td>' + esc(r.item_code) + (r.isNew ? ' <span class="ap-tag ok">added</span>' : '') + '</td>' +
         '<td>' + esc(r.description || '') + '</td><td>' + esc(r.uom || '') + '</td>' +
         '<td>' + (r.no_exp ? 'No expiry' : esc(r.expiry_date ? toMDY(r.expiry_date) : '')) + '</td>' +
-        '<td>' + (r.adv ? '✓' : '') + '</td><td style="text-align:right">' + pcN(r.sys) + '</td>' +
+        '<td>' + (r.adv ? '<span class="ap-tag warn">✔ ADV</span>' : '') + '</td><td style="text-align:right">' + pcN(r.sys) + '</td>' +
         '<td><input type="number" min="0" step="any" value="' + esc(r.qty == null ? '' : r.qty) + '" ' + (ro ? 'readonly' : '') + ' oninput="pcScSet(' + i + ',\'qty\',this.value)"/></td>' +
         '<td style="text-align:right" id="pcScV' + i + '" class="' + (v < 0 ? 'rp-out' : v > 0 ? 'rp-in' : '') + '">' + (v ? pcN(v) : '') + '</td>' +
         '<td><input type="text" value="' + esc(r.remarks) + '" ' + (ro ? 'readonly' : '') + ' oninput="pcScSet(' + i + ',\'remarks\',this.value)"/></td>' +
@@ -2228,14 +2229,14 @@ function pcScFind(){
 // add an item found at this location (or set the pre-count of a row already in the list)
 function pcScAdd(){
   var code = pcCode(document.getElementById('pcAddCode').value), it = pcDesc(code);
-  var ne = document.getElementById('pcAddNoExp').checked, exp = ne ? '' : document.getElementById('pcAddExp').value;
+  var ne = document.getElementById('pcAddNoExp').checked, exp = ne ? '' : document.getElementById('pcAddExp').value, adv = document.getElementById('pcAddAdv').checked;
   var qty = document.getElementById('pcAddQty').value, rem = document.getElementById('pcAddRem').value.trim();
   var err = !it ? 'Pick the item from the list (search by code or description).' : (!ne && !exp) ? 'Type the expiry date (or tick "No expiry").' : qty === '' ? 'Type the pre-count.' : '';
   if (err){ pcMsg('err', err); return; }
   pcMsg('');
-  var same = PC_SC.find(function(r){ return r.item_code === it.item_code && String(r.expiry_date || '') === String(exp || ''); });
+  var same = PC_SC.find(function(r){ return r.item_code === it.item_code && String(r.expiry_date || '') === String(exp || '') && !!r.adv === adv; });
   if (same){ same.qty = qty; if (rem) same.remarks = rem; }
-  else PC_SC.unshift({ isNew: true, item_code: it.item_code, description: it.description, uom: it.unit, expiry_date: exp, no_exp: ne, adv: false, sys: 0, qty: qty, remarks: rem });
+  else PC_SC.unshift({ isNew: true, item_code: it.item_code, description: it.description, uom: it.unit, expiry_date: exp, no_exp: ne, adv: adv, sys: 0, qty: qty, remarks: rem });
   pcScRender();
   pcMsg('ok', same ? '✅ ' + esc(it.item_code) + ' is already in the list — its pre-count is now ' + esc(qty) + '. Save to keep it.' : '✅ ' + esc(it.item_code) + ' added at the top. Save to keep it.');
   document.getElementById('pcAddCode').focus();
@@ -2248,7 +2249,7 @@ function pcScSave(){
   var L = document.getElementById('pcScLoc').value.trim().toUpperCase();
   var bad = PC_SC.find(function(r){ return r.qty === '' || r.qty == null || !r.item_code; });
   if (bad){ pcMsg('err', 'Type the pre-count of every row (0 if none), and the code of the added rows.'); return; }
-  var rows = PC_SC.map(function(r){ return { item_code: r.item_code, expiry_date: r.expiry_date || '', qty: r.qty, remarks: r.remarks }; });
+  var rows = PC_SC.map(function(r){ return { item_code: r.item_code, expiry_date: r.expiry_date || '', is_advance: !!r.adv, qty: r.qty, remarks: r.remarks }; });
   pcDo('rpci_precount_save', { p_period: PC.per.id, p_location: L, p_rows: rows }, function(d){ return 'Pre-count of ' + esc(L) + ' saved (' + d.rows + ' rows).'; },
     async function(){ await pcSheetTab(); document.getElementById('pcScLoc').value = L; pcScTable(); });
 }
@@ -2333,6 +2334,7 @@ async function pcCount(){
       '<label style="display:flex;gap:5px;align-items:center;font-size:.8rem;margin-bottom:8px"><input type="checkbox" id="pcCToAdd" onchange="pcCToggle()"/> For add code</label>' +
       '<div class="ap-f" style="min-width:150px"><label>Expiry date *</label><input type="date" id="pcCExp"/></div>' +
       '<label style="display:flex;gap:5px;align-items:center;font-size:.8rem;margin-bottom:8px"><input type="checkbox" id="pcCNoExp" onchange="pcCToggle()"/> No expiry</label>' +
+      '<label style="display:flex;gap:5px;align-items:center;font-size:.8rem;margin-bottom:8px" title="Tick when this qty is the Advance stock (its own row on the Count Sheet)"><input type="checkbox" id="pcCAdv"/> Advance</label>' +
       '<div class="ap-f" style="min-width:100px;max-width:120px"><label>Count *</label><input type="number" id="pcCQty" min="0" step="any" onkeydown="if(event.key===\'Enter\')pcCAdd()"/></div>' +
       '<div class="ap-f" style="min-width:160px"><label>Remarks</label><input type="text" id="pcCRem" onkeydown="if(event.key===\'Enter\')pcCAdd()"/></div>' +
       '<button class="ap-btn" onclick="pcCAdd()" style="margin-bottom:2px">+ Add</button></div>' +
@@ -2357,14 +2359,15 @@ function pcCRowHtml(r, withBy){
       '<td><input type="text" id="pcE_loc" list="pcCELocList" value="' + esc(r.location) + '" style="min-width:130px"/></td>' +
       (r.item_code ? '<td colspan="2"><input type="text" id="pcE_code" list="pcCEItemList" value="' + esc(pcItemTxt(r.item_code)) + '" style="min-width:260px"/></td><td>' + esc(it ? it.unit || '' : '') + '</td>'
                    : '<td><span class="ap-tag warn">TO ADD</span></td><td><input type="text" id="pcE_addD" value="' + esc(r.add_description || '') + '"/></td><td><input type="text" id="pcE_addU" value="' + esc(r.add_unit || '') + '" style="width:70px"/></td>') +
-      '<td style="white-space:nowrap"><input type="date" id="pcE_exp" value="' + esc(r.expiry_date || '') + '"' + (r.no_expiry ? ' disabled' : '') + ' style="max-width:150px"/> <label style="font-size:.75rem"><input type="checkbox" id="pcE_noexp"' + (r.no_expiry ? ' checked' : '') + ' onchange="var e=document.getElementById(\'pcE_exp\');e.disabled=this.checked;if(this.checked)e.value=\'\'"/> No expiry</label></td>' +
+      '<td style="white-space:nowrap"><input type="date" id="pcE_exp" value="' + esc(r.expiry_date || '') + '"' + (r.no_expiry ? ' disabled' : '') + ' style="max-width:150px"/> <label style="font-size:.75rem"><input type="checkbox" id="pcE_noexp"' + (r.no_expiry ? ' checked' : '') + ' onchange="var e=document.getElementById(\'pcE_exp\');e.disabled=this.checked;if(this.checked)e.value=\'\'"/> No expiry</label>' +
+        ' <label style="font-size:.75rem"><input type="checkbox" id="pcE_adv"' + (r.is_advance ? ' checked' : '') + '/> Advance</label></td>' +
       '<td><input type="number" id="pcE_qty" min="0" step="any" value="' + esc(r.qty) + '" style="width:90px"/></td>' +
       '<td><input type="text" id="pcE_rem" value="' + esc(r.remarks || '') + '"/></td>' + (withBy ? '<td class="ap-ro">' + esc(r.encoded_by || '') + '</td>' : '') +
       '<td style="white-space:nowrap"><button class="ap-btn sm green" onclick="pcCEditSave(' + r.id + ')">💾</button> <button class="ap-btn sm gray" onclick="PC.editId=null;pcCLists()">✕</button></td></tr>';
   }
   return '<tr><td>' + r.day_no + '</td><td>' + esc(r.location) + '</td><td>' + (r.item_code ? esc(r.item_code) : '<span class="ap-tag warn">TO ADD</span>') + '</td>' +
     '<td>' + esc(it ? it.description : (r.add_description || '')) + (r.to_add && r.item_code ? ' <span class="ap-ro">(added as ' + esc(r.add_description || '') + ')</span>' : '') + '</td>' +
-    '<td>' + esc(it ? (it.unit || '') : (r.add_unit || '')) + '</td><td>' + (r.no_expiry ? 'No expiry' : esc(toMDY(r.expiry_date))) + '</td>' +
+    '<td>' + esc(it ? (it.unit || '') : (r.add_unit || '')) + '</td><td>' + (r.no_expiry ? 'No expiry' : esc(toMDY(r.expiry_date))) + (r.is_advance ? ' <span class="ap-tag warn">ADVANCE</span>' : '') + '</td>' +
     '<td style="text-align:right">' + pcN(r.qty) + '</td><td>' + esc(r.remarks || '') + '</td>' + (withBy ? '<td class="ap-ro">' + esc(r.encoded_by || '') + '</td>' : '') +
     '<td style="white-space:nowrap">' + (ed ? '<button class="ap-btn sm" title="Edit" onclick="PC.editId=' + r.id + ';pcCLists()">✎</button> <button class="ap-btn sm red" title="Delete" onclick="pcCDel(' + r.id + ')">🗑</button>' : '') + '</td></tr>';
 }
@@ -2382,7 +2385,7 @@ function pcCMine(){
 }
 function pcCEditSave(id){
   var g = function(i){ var e = document.getElementById(i); return e ? e : null; };
-  var p = { day_no: g('pcE_day').value, location: g('pcE_loc').value, no_expiry: g('pcE_noexp').checked, expiry_date: g('pcE_noexp').checked ? '' : g('pcE_exp').value,
+  var p = { day_no: g('pcE_day').value, location: g('pcE_loc').value, no_expiry: g('pcE_noexp').checked, is_advance: g('pcE_adv').checked, expiry_date: g('pcE_noexp').checked ? '' : g('pcE_exp').value,
             qty: g('pcE_qty').value, remarks: g('pcE_rem').value };
   if (g('pcE_code')) p.item_code = pcCode(g('pcE_code').value);
   if (g('pcE_addD')){ p.add_description = g('pcE_addD').value; p.add_unit = g('pcE_addU').value; }
@@ -2405,20 +2408,22 @@ function pcCAdd(){
   var r = { location: loc, to_add: add, item_code: add ? '' : code, description: add ? document.getElementById('pcCAddD').value.trim().toUpperCase() : (it ? it.description : ''),
             add_description: add ? document.getElementById('pcCAddD').value.trim() : '', add_unit: add ? document.getElementById('pcCAddU').value.trim() : '',
             unit: add ? document.getElementById('pcCAddU').value.trim().toUpperCase() : (it ? it.unit : ''),
-            expiry_date: ne ? '' : document.getElementById('pcCExp').value, no_expiry: ne, qty: document.getElementById('pcCQty').value, remarks: document.getElementById('pcCRem').value.trim() };
+            expiry_date: ne ? '' : document.getElementById('pcCExp').value, no_expiry: ne, is_advance: document.getElementById('pcCAdv').checked,
+            qty: document.getElementById('pcCQty').value, remarks: document.getElementById('pcCRem').value.trim() };
   var err = !loc ? 'Pick the location.' : (AP_LISTS && !AP_LISTS.loc.some(function(l){ return l.location === loc; })) ? 'Location "' + loc + '" is not in the Locations list.' :
     (!add && !it) ? 'Pick an item code from the list (or tick "For add code").' : (add && (!r.add_description || !r.add_unit)) ? 'For add code: type the description and the unit.' :
     (!ne && !r.expiry_date) ? 'Type the expiry date (or tick "No expiry").' : !(Number(r.qty) > 0) ? 'Type the counted quantity.' : '';
   if (err){ pcMsg('err', err); return; }
   pcMsg(''); PC.cart.push(r);
   ['pcCCode','pcCAddD','pcCAddU','pcCQty','pcCRem'].forEach(function(id){ document.getElementById(id).value = ''; });
+  document.getElementById('pcCAdv').checked = false;
   document.getElementById('pcCExp').value = ''; document.getElementById('pcCDesc').textContent = '';
   pcCCart(); document.getElementById(add ? 'pcCAddD' : 'pcCCode').focus();
 }
 function pcCCart(){
   var el = document.getElementById('pcCCart'); if (!el) return;
   el.innerHTML = PC.cart.length ? '<table class="ap-tbl" style="margin-bottom:8px"><tr><th>#</th><th>Location</th><th>Code</th><th>Description</th><th>Unit</th><th>Expiry</th><th style="text-align:right">Count</th><th>Remarks</th><th></th></tr>' +
-    PC.cart.map(function(r, i){ return '<tr><td>' + (i + 1) + '</td><td>' + esc(r.location) + '</td><td>' + (r.to_add ? '<span class="ap-tag warn">TO ADD</span>' : esc(r.item_code)) + '</td><td>' + esc(r.description) + '</td><td>' + esc(r.unit || '') + '</td><td>' + (r.no_expiry ? 'No expiry' : esc(toMDY(r.expiry_date))) + '</td><td style="text-align:right">' + pcN(r.qty) + '</td><td>' + esc(r.remarks) + '</td><td><button class="ap-btn sm red" onclick="PC.cart.splice(' + i + ',1);pcCCart()">✕</button></td></tr>'; }).join('') +
+    PC.cart.map(function(r, i){ return '<tr><td>' + (i + 1) + '</td><td>' + esc(r.location) + '</td><td>' + (r.to_add ? '<span class="ap-tag warn">TO ADD</span>' : esc(r.item_code)) + '</td><td>' + esc(r.description) + '</td><td>' + esc(r.unit || '') + '</td><td>' + (r.no_expiry ? 'No expiry' : esc(toMDY(r.expiry_date))) + (r.is_advance ? ' <span class="ap-tag warn">ADVANCE</span>' : '') + '</td><td style="text-align:right">' + pcN(r.qty) + '</td><td>' + esc(r.remarks) + '</td><td><button class="ap-btn sm red" onclick="PC.cart.splice(' + i + ',1);pcCCart()">✕</button></td></tr>'; }).join('') +
     '</table><div class="ap-actions" style="margin-top:4px"><button class="ap-btn green" onclick="pcCSubmit()">✔ Submit ' + PC.cart.length + ' item(s)</button><span class="ap-note">' + PC.cart.length + ' / 10</span></div>'
     : '<div class="ap-note" style="margin-bottom:10px">No item added yet.</div>';
 }
@@ -2426,7 +2431,7 @@ function pcCSubmit(){
   if (!PC.cart.length) return;
   var day = +document.getElementById('pcCDay').value;
   var rows = PC.cart.map(function(r){ return { location: r.location, item_code: r.item_code, to_add: r.to_add, add_description: r.add_description, add_unit: r.add_unit,
-                                              expiry_date: r.expiry_date, no_expiry: r.no_expiry, qty: r.qty, remarks: r.remarks }; });
+                                              expiry_date: r.expiry_date, no_expiry: r.no_expiry, is_advance: !!r.is_advance, qty: r.qty, remarks: r.remarks }; });
   pcDo('rpci_count_add', { p_period: PC.per.id, p_day: day, p_rows: rows }, function(d){ return d.rows + ' count row(s) saved (Day ' + day + ').'; },
     async function(){ PC.cart = []; pcCCart(); await pcLoadCounts(true); pcCLists(); if (pcIsApv()) pcToAddPanel(); });
 }
@@ -2516,7 +2521,7 @@ function pcRSave(){
   document.querySelectorAll('#pcRTbl .pcRMark').forEach(function(s){
     var x = PC.recon[+s.dataset.i], rem = document.querySelector('#pcRTbl .pcRRem[data-i="' + s.dataset.i + '"]');
     if ((s.value || '') !== (x.action || '') || (rem.value.trim() !== (x.remarks || '')))
-      rows.push({ location: x.location || '', item_code: x.item_code, expiry_date: x.expiry_date || '', action: s.value, remarks: rem.value });
+      rows.push({ location: x.location || '', item_code: x.item_code, expiry_date: x.expiry_date || '', is_advance: !!x.is_advance, action: s.value, remarks: rem.value });
   });
   if (!rows.length){ pcMsg('ok', 'Nothing changed.'); return; }
   pcDo('rpci_recon_save', { p_period: PC.per.id, p_rows: rows }, function(d){ return d.rows + ' mark(s) saved.'; }, function(){ return pcRecon(); });
@@ -6740,7 +6745,7 @@ async function apLoadLists(force){
     fetchAll(function(){ return sb.from('end_users').select('end_user_code,end_user_name,status,schedule_release').order('end_user_name'); }),
     fetchAll(function(){ return sb.from('locations').select('*').order('location'); })
       .then(function(rows){ return rows.filter(function(l){ return l.active !== false; }); }),   // update 76: removed locations are not listed
-    fetchAll(function(){ return sb.from('items').select('item_code,description,unit,category,reorder_level,status').order('item_code'); })
+    fetchAll(function(){ return sb.from('items').select('*').order('item_code'); })   // update 104: + is_fast
   ]);
   AP_LISTS = { sup: res[0], eu: res[1], loc: res[2], items: res[3] };
   await loadUnitItems_();
@@ -7512,14 +7517,24 @@ async function apXferLog(){
 }
 
 // ── MASTER LISTS ────────────────────────────────────────────────────────────
-var AP_MKIND = 'supplier', AP_MSEARCH = '', AP_MEDIT = null;
+var AP_MKIND = 'supplier', AP_MSEARCH = '', AP_MEDIT = null, AP_MFAST = false;
+// Item Codes: tick / untick Fast moving right in the list (update 104)
+async function apItemFast(code, cb){
+  cb.disabled = true;
+  var r = await sb.rpc('item_set_fast', { p_codes: [code], p_fast: cb.checked });
+  cb.disabled = false;
+  if (r.error){ cb.checked = !cb.checked; apMsg('err', '❌ ' + esc(errText(r.error)) + (/item_set_fast/.test(errText(r.error)) ? ' — run update 104 in Supabase.' : '')); return; }
+  var it = (AP_LISTS.items || []).find(function(i){ return i.item_code === code; }); if (it) it.is_fast = cb.checked;
+  apMsg('ok', (cb.checked ? '🔥 ' + esc(code) + ' is now Fast moving.' : esc(code) + ' is no longer Fast moving.'));
+  if (AP_MFAST && !cb.checked) apMasterList();
+}
 var AP_MDEF = {
   supplier: { label: 'Suppliers', key: 'supplier_code', list: 'sup', cols: [['supplier_code','Code'],['supplier_name','Supplier Name'],['addresses','Address'],['tin','TIN'],['status','Status']],
               fields: [['supplier_name','Supplier Name'],['addresses','Address (one per line — 2 or more if the supplier has more)','ta'],['tin','TIN'],['status','Status','Active|Inactive']] },
   end_user: { label: 'End Users', key: 'end_user_code', list: 'eu', cols: [['end_user_code','Code'],['end_user_name','End User'],['schedule_release','Schedule'],['status','Status']],
               fields: [['end_user_name','End User Name'],['schedule_release','Schedule Release'],['status','Status','Active|Inactive']] },
-  item:     { label: 'Item Codes', key: 'item_code', list: 'items', cols: [['item_code','Code'],['description','Description'],['unit','Unit'],['category','Category'],['reorder_level','Reorder'],['status','Status']],
-              fields: [['item_code','Item Code'],['description','Description'],['unit','Unit'],['category','Category'],['reorder_level','Reorder Level'],['status','Status','ACTIVE|INACTIVE']] },
+  item:     { label: 'Item Codes', key: 'item_code', list: 'items', cols: [['item_code','Code'],['description','Description'],['unit','Unit'],['category','Category'],['reorder_level','Reorder'],['status','Status'],['is_fast','Fast moving']],
+              fields: [['item_code','Item Code'],['description','Description'],['unit','Unit'],['category','Category'],['reorder_level','Reorder Level'],['status','Status','ACTIVE|INACTIVE'],['is_fast','Fast moving','tick']] },
   location: { label: 'Locations', key: 'location', list: 'loc', cols: [['location','Location'],['building','Building'],['assigned_person','Assigned Person'],['direct_to_end_user','Direct to end user']],
               fields: [['location','Location'],['building','Building'],['assigned_person','Assigned Person'],['direct_to_end_user','Direct to end user (not in Stock Viewer)','NO|YES']] }
 };
@@ -7543,6 +7558,7 @@ function apMasterForm(){
     var v = row ? row[f[0]] : (f[2] ? f[2].split('|')[0] : '');
     if (typeof v === 'boolean' || (f[2] === 'NO|YES' && v == null)) v = v ? 'YES' : 'NO';
     if (Array.isArray(v)) v = v.join('\n');
+    if (f[2] === 'tick'){ html += '<div class="ap-f"><label>' + f[1] + '</label><label style="display:flex;gap:8px;align-items:center;font-size:.9rem;text-transform:none;letter-spacing:0;font-weight:600;padding:9px 0;color:#1a2b45"><input type="checkbox" id="apM_' + f[0] + '"' + (row && row[f[0]] ? ' checked' : '') + ' style="width:18px;height:18px"/> 🔥 Fast moving item</label></div>'; return; }
     if (f[2] === 'ta') html += '<div class="ap-f" style="grid-column:1/-1"><label>' + f[1] + '</label><textarea id="apM_' + f[0] + '" rows="3" style="width:100%;font:inherit;padding:6px 8px;border:1px solid #ccd;border-radius:6px">' + esc(v == null ? '' : v) + '</textarea></div>';
     else if (f[2]) html += '<div class="ap-f"><label>' + f[1] + '</label><select id="apM_' + f[0] + '">' + apOpt(f[2].split('|'), v) + '</select></div>';
     else html += apField(f[1], 'apM_' + f[0], v);
@@ -7554,12 +7570,15 @@ function apMasterForm(){
 }
 function apMasterList(){
   var d = AP_MDEF[AP_MKIND], rows = AP_LISTS[d.list] || [], q = AP_MSEARCH.trim().toLowerCase();
-  var f = rows.filter(function(r){ return !q || d.cols.map(function(c){ return r[c[0]]; }).join(' ').toLowerCase().indexOf(q) !== -1; });
+  var f = rows.filter(function(r){ return (!AP_MFAST || AP_MKIND !== 'item' || r.is_fast) && (!q || d.cols.filter(function(c){ return c[0] !== 'is_fast'; }).map(function(c){ return r[c[0]]; }).join(' ').toLowerCase().indexOf(q) !== -1); });
   var shown = f.slice(0, 300);
-  document.getElementById('apMList').innerHTML = '<div class="ap-h">' + d.label + ' <span class="ap-ro">(' + f.length + (f.length > 300 ? ' — showing 300, type to search' : '') + ')</span></div>' +
+  document.getElementById('apMList').innerHTML = '<div class="ap-h" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><span>' + d.label + ' <span class="ap-ro">(' + f.length + (f.length > 300 ? ' — showing 300, type to search' : '') + ')</span></span>' +
+      (AP_MKIND === 'item' ? '<label style="font-size:.8rem;font-weight:600;display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox"' + (AP_MFAST ? ' checked' : '') + ' onchange="AP_MFAST=this.checked;apMasterList()"/> 🔥 Fast moving only (' + rows.filter(function(r){ return r.is_fast; }).length + ')</label>' : '') + '</div>' +
     (AP_MKIND === 'item' ? '<p class="ap-hint" style="margin:0 0 6px">👤 <b>Assigned personnel</b> comes from where the stock is: each Location has an Assigned Person. To change who keeps an item, either change the Assigned Person of the location (Master Lists → Locations → Edit), or move the stock to a location of the other person (🔁 Transfer of Item).</p>' : '') +
     '<div class="ap-scroll"><table class="ap-tbl"><thead><tr>' + d.cols.map(function(c){ return '<th>' + c[1] + '</th>'; }).join('') + (AP_MKIND === 'item' ? '<th>Assigned personnel · location · qty</th>' : '') + '<th></th></tr></thead><tbody>' +
-    shown.map(function(r, i){ return '<tr>' + d.cols.map(function(c){ var v = r[c[0]]; return '<td>' + (typeof v === 'boolean' ? (v ? '✔ YES' : '') : Array.isArray(v) ? v.map(function(x, i){ return '<div' + (i ? ' style="border-top:1px dashed #ddd;margin-top:2px;padding-top:2px"' : '') + '>' + esc(x) + '</div>'; }).join('') : esc(v == null ? '' : v)) + '</td>'; }).join('') +
+    shown.map(function(r, i){ return '<tr>' + d.cols.map(function(c){ var v = r[c[0]];
+      if (c[0] === 'is_fast') return '<td class="c">' + (apMCanEdit() ? '<input type="checkbox" title="Fast moving" style="width:18px;height:18px;cursor:pointer"' + (v ? ' checked' : '') + ' onchange="apItemFast(\'' + esc(String(r.item_code).replace(/'/g, "\\'")) + '\', this)"/>' : (v ? '🔥' : '')) + '</td>';
+      return '<td>' + (typeof v === 'boolean' ? (v ? '✔ YES' : '') : Array.isArray(v) ? v.map(function(x, i){ return '<div' + (i ? ' style="border-top:1px dashed #ddd;margin-top:2px;padding-top:2px"' : '') + '>' + esc(x) + '</div>'; }).join('') : esc(v == null ? '' : v)) + '</td>'; }).join('') +
       (AP_MKIND === 'item' ? '<td class="ap-mwhere" data-code="' + esc(r.item_code) + '"><span class="ap-ro">…</span></td>' : '') +
       '<td class="nw">' + (!apMCanEdit() ? '' : '<button class="ap-btn sm" onclick="apMasterEdit(\'' + esc(String(r[d.key]).replace(/'/g, "\\'")) + '\')">Edit</button>') +
       (!apMCanDelete() ? '' : ' <button class="ap-btn sm gray" style="color:#b42318" onclick="apMasterDelete(\'' + esc(String(r[d.key]).replace(/'/g, "\\'")) + '\')">🗑 Delete</button>') + '</td></tr>'; }).join('') + '</tbody></table></div>';
@@ -7603,8 +7622,16 @@ async function apMasterDelete(key){
 }
 function apMasterSave(){
   var d = AP_MDEF[AP_MKIND], p = {};
-  d.fields.forEach(function(f){ p[f[0]] = apVal('apM_' + f[0]); });
+  d.fields.forEach(function(f){ p[f[0]] = f[2] === 'tick' ? document.getElementById('apM_' + f[0]).checked : apVal('apM_' + f[0]); });
   if (AP_MEDIT) p.old_key = AP_MEDIT[d.key];
+  if (AP_MKIND === 'item'){   // the fast-moving tick is saved after the item (update 104)
+    var fast = !!p.is_fast; delete p.is_fast;
+    return apRpc('master_save', { p_kind: 'item', p: p }, function(r){ return (AP_MEDIT ? 'Saved ' : 'Added ') + esc(r.key) + '.'; },
+      async function(r){
+        var was = AP_MEDIT ? !!AP_MEDIT.is_fast : false;
+        if (fast !== was){ var x = await sb.rpc('item_set_fast', { p_codes: [r.key], p_fast: fast }); if (x.error) apMsg('err', '⚠ Saved the item, but not the Fast moving tick: ' + esc(errText(x.error)) + (/item_set_fast/.test(errText(x.error)) ? ' — run update 104 in Supabase.' : '')); }
+        await apLoadLists(true); ENC_FORM = null; RC_ITEMS = []; RC_PO_MAP = {}; AP_MEDIT = null; apMasterForm(); apMasterList(); });
+  }
   if (AP_MKIND === 'supplier') return apSupplierSave_(p);
   return apRpc(AP_MKIND === 'location' ? 'location_save' : 'master_save', AP_MKIND === 'location' ? { p: p } : { p_kind: AP_MKIND, p: p }, function(r){ return (AP_MEDIT ? 'Saved ' : 'Added ') + esc(r.key) + '.'; },
     async function(){ await apLoadLists(true); ENC_FORM = null; RC_ITEMS = []; RC_PO_MAP = {}; AP_MEDIT = null; apMasterForm(); apMasterList(); });
@@ -7682,7 +7709,7 @@ function rpView(){
       cls: s.cls ? keep.map(function(i){ return s.cls[i]; }) : null });
   }) });
 }
-var RP_TABS = [['summary','Summary'],['card','Stock Card'],['inv','Inventory on Hand'],['loc','Items per Location'],['inout','Per Item In / Out'],['rcvlist','Receiving List'],['exp','Expiry'],['reo','Reorder Level'],['fast','Fast Moving'],['month','Receipts vs Issuances'],['po','PO Status'],['postat','PO Items Status']];
+var RP_TABS = [['summary','Summary'],['card','Stock Card'],['inv','Inventory on Hand'],['loc','Items per Location'],['inout','Per Item In / Out'],['rcvlist','Receiving List'],['exp','Expiry'],['reo','Reorder Level'],['fast','Fast Moving'],['fastsys','Fast Moving (System Generated)'],['month','Receipts vs Issuances'],['po','PO Status'],['postat','PO Items Status']];
 function rpMonthStart(){ var d = new Date(); return ymd(new Date(d.getFullYear(), d.getMonth(), 1)); }
 function rpMsg(kind, t){ var b = document.getElementById('rpMsg'); b.className = 'ap-msg ' + (kind || ''); b.innerHTML = t || ''; }
 
@@ -7707,7 +7734,8 @@ function rpSwitch(t){
       '<div class="ap-f"><label>Category</label><select id="rpCat"><option value="">All</option>' + apOpt(itemCats) + '</select></div>' + apField('Search', 'rpSearch', '');
   if (t === 'exp') f = rpSUField() + '<div class="ap-f"><label>Show</label><select id="rpDays"><option value="0">Expired only</option><option value="30" selected>Expired + next 30 days</option><option value="60">… next 60 days</option><option value="90">… next 90 days</option><option value="180">… next 6 months</option><option value="548">… next 18 months</option></select></div>';
   if (t === 'reo') f = rpSUField();
-  if (t === 'fast') f = rpSUField() + apField('From', 'rpFrom', rpMonthStart(), { type: 'date' }) + apField('To', 'rpTo', today, { type: 'date' }) +
+  if (t === 'fast') f = rpSUField() + apField('Issued from', 'rpFrom', rpMonthStart(), { type: 'date' }) + apField('To', 'rpTo', today, { type: 'date' });
+  if (t === 'fastsys') f = rpSUField() + apField('From', 'rpFrom', rpMonthStart(), { type: 'date' }) + apField('To', 'rpTo', today, { type: 'date' }) +
       '<div class="ap-f"><label>Top</label><select id="rpTop"><option>10</option><option selected>50</option><option>100</option><option>500</option></select></div>';
   if (t === 'postat') f = rpSUField() +
       '<div class="ap-f"><label>Delivery Status</label><select id="rpDlv"><option value="">All</option>' + apOpt(['NO DELIVERY','PARTIAL','COMPLETE','CANCELLED BALANCE','CANCELLED']) + '</select></div>' +
@@ -7873,9 +7901,20 @@ async function rpRun(){
           rows: (rr.data || []).map(function(x){ return [x.code, x.desc, x.unit, x.category, x.balance, x.reorder, Number(x.balance) === 0 ? 'ZERO' : 'LOW']; }),
           cls: [null, null, null, null, null, null, function(v){ return v === 'ZERO' ? 'rp-out' : ''; }] }] };
     }
-    if (t === 'fast'){
+    if (t === 'fast'){   // the items ticked Fast moving in Master Lists → Item Codes (update 104)
+      var ft = await sb.rpc('report_fast_tagged', { p_from: apVal('rpFrom'), p_to: apVal('rpTo'), p_unit: rpSU() });
+      if (ft.error) throw (/report_fast_tagged/.test(errText(ft.error)) ? new Error('Run update 104 in Supabase first.') : ft.error);
+      var fl = ft.data || [];
+      RP_CUR = { title: 'Fast Moving Items', sub: 'Items ticked Fast moving · issued ' + apVal('rpFrom') + ' to ' + apVal('rpTo') + rpSUText(),
+        kv: [['Fast moving items', fl.length], ['Below reorder level', fl.filter(function(x){ return Number(x.reorder) > 0 && Number(x.on_hand) <= Number(x.reorder); }).length]],
+        sections: [{ cols: ['Code','Description','Unit','Category','On Hand','Reorder Level','Qty Issued','No. of RIS','No. of End Users','Stock'],
+          rows: fl.map(function(x){ var oh = Number(x.on_hand), ro = Number(x.reorder);
+            return [x.code, x.desc, x.unit, x.category, x.on_hand, x.reorder, x.qty, x.ris_count, x.end_users, oh <= 0 ? 'ZERO' : (ro > 0 && oh <= ro ? 'LOW' : '')]; }),
+          cls: [null, null, null, null, null, null, null, null, null, function(v){ return v ? 'rp-out' : ''; }] }] };
+    }
+    if (t === 'fastsys'){
       var ff = await sb.rpc('report_fast', { p_from: apVal('rpFrom'), p_to: apVal('rpTo'), p_limit: Number(apVal('rpTop')), p_unit: rpSU() }); if (ff.error) throw ff.error;
-      RP_CUR = { title: 'Fast-Moving Items', sub: apVal('rpFrom') + ' to ' + apVal('rpTo') + rpSUText(), kv: [],
+      RP_CUR = { title: 'Fast-Moving Items (System Generated)', sub: apVal('rpFrom') + ' to ' + apVal('rpTo') + rpSUText(), kv: [],
         sections: [{ cols: ['Rank','Code','Description','Unit','Qty Issued','No. of RIS','No. of End Users'],
           rows: (ff.data || []).map(function(x, i){ return [i + 1, x.code, x.desc, x.unit, x.qty, x.ris_count, x.end_users]; }) }] };
     }
