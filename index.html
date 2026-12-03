@@ -9308,6 +9308,7 @@ function renderSopDoc(d){
       penRows(und, '&nbsp;&nbsp;Undelivered', t.pen_und, 4) + penRows(late, '&nbsp;&nbsp;Late deliveries', t.pen_late, 7) +
       '<tr><td colspan="6"></td><td class="amt bt">' + M(t.after_pen, false) + '</td></tr>' +
       (t.retention_on ? '<tr><td colspan="6">LESS: 1% RETENTION</td><td class="amt">' + M(t.retention) + '</td></tr>' : '') +
+      (t.has_bg ? '<tr><td colspan="7" class="b" style="padding-top:3px">WITH BANK GUARANTEE</td></tr>' : '') +
       '<tr><td colspan="6">NET AMOUNT</td><td class="amt b bt dbl">' + M(t.net, false) + '</td></tr>' +
       '<tr><td colspan="7" style="height:10px"></td></tr><tr class="ln"><td colspan="7"></td></tr>' +
       '<tr><td>INVOICE NO.</td><td class="b" colspan="3" style="white-space:normal">' + esc(f.inv || '') + '</td><td class="r">DATE:</td><td colspan="2" class="b" style="white-space:normal">' + esc(f.invD || '') + '</td></tr>' +
