@@ -512,6 +512,30 @@ tr.row-unclaimed{background:#fffaf0}
 #dashMain .d-pill{background:#fff;border-radius:10px;padding:10px 16px;box-shadow:0 2px 6px rgba(0,0,0,.06);font-size:.82rem;color:#555;cursor:pointer}
 #dashMain .d-pill b{font-size:1.1rem;color:#1a3a5c;margin-right:6px}
 /* ── APPROVALS + REPORTS ───────────────────────────────────────── */
+/* Physical count — encode screens: cards + big colored buttons (same look as PO Creation / Issuance) */
+#pcPanel.pc-flat{background:transparent !important;border:none !important;box-shadow:none !important;padding:0 !important}
+.pc-card{background:#fff;border:1px solid #e3e9f1;border-radius:14px;padding:20px 22px;margin-bottom:16px;box-shadow:0 2px 10px rgba(26,58,92,.05)}
+.pc-card h2{font-size:.98rem;font-weight:800;color:#1a3a5c;margin:0 0 16px;padding-bottom:10px;border-bottom:2px solid #eef2f7;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pc-card h2::before{content:'';width:6px;height:20px;border-radius:4px;background:linear-gradient(180deg,#3498db,#1f5f99);display:inline-block}
+.pc-card h2 .n{font-weight:400;color:#888;font-size:.85rem}
+.pc-card h2 .r{margin-left:auto}
+.pc-grid{display:grid;gap:12px 14px;align-items:end}
+.pc-card .ap-f{margin:0}
+.pc-card .ap-f input,.pc-card .ap-f select{padding:10px 12px;font-size:.92rem}
+.pc-big{padding:11px 22px;font-size:.9rem;font-weight:700;border:none;border-radius:9px;color:#fff;cursor:pointer;box-shadow:0 3px 8px rgba(0,0,0,.12);display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.pc-big:hover{filter:brightness(1.07)}
+.pc-big:disabled{opacity:.45;cursor:default;filter:none}
+.pc-big.blue{background:linear-gradient(135deg,#3498db,#1f5f99)}
+.pc-big.red{background:linear-gradient(135deg,#ec7063,#b03a2e)}
+.pc-big.green{background:linear-gradient(135deg,#2ecc71,#1e8449)}
+.pc-big.purple{background:linear-gradient(135deg,#7b4bb7,#5b2c91)}
+.pc-toggle{display:inline-flex;align-items:center;gap:7px;padding:9px 14px;border:1.5px solid #d0d7e2;border-radius:9px;font-size:.85rem;font-weight:600;cursor:pointer;background:#f8fafc;user-select:none;color:#3b4a5e;height:42px;box-sizing:border-box}
+.pc-toggle:has(input:checked){background:#eaf3fc;border-color:#3498db;color:#1f5f99}
+.pc-toggle input{width:16px;height:16px;margin:0}
+.pc-steps{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
+.pc-step{flex:1;min-width:180px;display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #e3e9f1;border-radius:12px;padding:10px 14px;font-size:.85rem;color:#3b4a5e;font-weight:600}
+.pc-step b{width:28px;height:28px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:.9rem;flex:none}
+.pc-cart-empty{text-align:center;color:#9aa5b4;padding:22px 0;font-size:.9rem}
 #apMain .subtabs,#rpMain .subtabs,#pcMain .subtabs{flex-wrap:wrap;margin-bottom:-1px;gap:6px}
 .ap-panel{border-top-left-radius:0}
 .ap-note{font-size:.78rem;color:#888}
@@ -1032,7 +1056,7 @@ body .pt-gray{background:linear-gradient(135deg,#aab7b8,#717d7e) !important}
   </div>
   <div class="rp-sub" id="pcInfo" style="margin:0 0 10px"></div>
   <div class="subtabs" id="pcTabs"></div>
-  <div class="panel ap-panel">
+  <div class="panel ap-panel" id="pcPanel">
     <div class="ap-msg" id="pcMsg"></div>
     <div id="pcBody"></div>
   </div>
@@ -1888,7 +1912,7 @@ function pcInfo(){
     (p.snapshot_at ? ' · system balance taken ' + esc(toMDYTime(p.snapshot_at)) : '') + (p.posted_at ? ' · posted ' + esc(toMDYTime(p.posted_at)) + ' by ' + esc(p.posted_by || '') : '');
 }
 function pcSwitch(t){
-  PC.tab = t; pcMsg('');
+  PC.tab = t; pcMsg(''); pcFlat(false);
   document.querySelectorAll('#pcTabs .subtab-btn').forEach(function(b){ b.classList.toggle('active', b.id === 'pcTab_' + t); });
   var body = document.getElementById('pcBody');
   if (!PC.per){ if (pcIsMgr()){ pcPeriodForm(true); return; } body.innerHTML = '<div class="ap-empty">No count period yet — the Approver makes one (per semester).</div>'; return; }
@@ -2158,6 +2182,12 @@ function pcPrintSheet(kind, loc){
 }
 
 // ── 2 Encode Pre-count — encode only, like the Count (update 105) ─────────────────
+function pcFlat(on){ var el = document.getElementById('pcPanel'); if (el) el.classList.toggle('pc-flat', !!on); }
+// the 3-step strip on top of the encode screens
+function pcStepsHtml(a, b, c){
+  var st = function(n, col, t){ return '<div class="pc-step"><b style="background:' + col + '">' + n + '</b>' + t + '</div>'; };
+  return '<div class="pc-steps">' + st(1, '#3498db', a) + st(2, '#7b4bb7', b) + st(3, '#27ae60', c) + '</div>';
+}
 async function pcLoadPre(force){
   if (PC.pre && !force) return PC.pre;
   PC.pre = await fetchAll(function(){ return sb.from('rpci_pre_entries').select('*').eq('period_id', PC.per.id).order('id', { ascending: false }); });
@@ -2180,19 +2210,34 @@ async function pcSheetTab(){
     document.getElementById('pcBody').innerHTML = h; pcPList(); return;
   }
   if (ro) h += '<div class="ap-empty">' + (pcOpen() ? 'View only.' : 'This count is posted.') + ' See 📜 Pre-count History.</div>';
-  else h += '<div class="ap-h">Encode the pre-count — add up to 10 items, then Submit</div>' +
-    '<div class="rp-filters"><div class="ap-f" style="min-width:240px"><label>Location *</label><input type="text" id="pcPLoc" list="pcPLocList" value="' + esc(PC.pLoc || '') + '" onchange="PC.pLoc=this.value.trim().toUpperCase()"/></div></div>' +
-    '<div class="rp-filters" style="align-items:flex-end">' +
-    '<div class="ap-f" style="min-width:300px;flex:1"><label>Item — search code or description</label><input type="text" id="pcPCode" list="pcPItemList" oninput="pcPShowDesc()" placeholder="Type to search…"/><div class="ap-ro" id="pcPDesc" style="margin-top:3px;min-height:1em"></div></div>' +
-    '<div class="ap-f" style="min-width:150px;max-width:170px"><label>Expiry date *</label><input type="date" id="pcPExp"/></div>' +
-    '<label style="display:flex;gap:5px;align-items:center;font-size:.8rem;margin-bottom:26px"><input type="checkbox" id="pcPNoExp" onchange="var e=document.getElementById(\'pcPExp\');e.disabled=this.checked;if(this.checked)e.value=\'\'"/> No expiry</label>' +
-    '<label style="display:flex;gap:5px;align-items:center;font-size:.8rem;margin-bottom:26px" title="The qty is Advance stock (its own row)"><input type="checkbox" id="pcPAdv"/> Advance</label>' +
-    '<div class="ap-f" style="min-width:100px;max-width:120px"><label>Pre-count *</label><input type="number" id="pcPQty" min="0" step="any" onkeydown="if(event.key===\'Enter\')pcPAdd()"/></div>' +
-    '<div class="ap-f" style="min-width:150px"><label>Remarks</label><input type="text" id="pcPRem" onkeydown="if(event.key===\'Enter\')pcPAdd()"/></div>' +
-    '<button class="ap-btn" onclick="pcPAdd()" style="margin-bottom:22px">+ Add</button></div>' +
-    '<div id="pcPCart"></div><div id="pcPMine"></div>';
-  document.getElementById('pcBody').innerHTML = h;
+  else {
+    h = '<datalist id="pcPItemList">' + items.map(pcItemOpt).join('') + '</datalist>' + apDl('pcPLocList', locs) +
+      pcStepsHtml('Pick the location', 'Add the items to the cart (up to 10)', 'Submit the cart') +
+      '<div class="pc-card"><h2>📍 Location <span class="r"><button class="pc-big purple" onclick="PC.pview=\'history\';PC.peditId=null;pcSheetTab()">📜 Pre-count History</button></span></h2>' +
+        '<div class="pc-grid" style="grid-template-columns:minmax(220px,360px) 1fr"><div class="ap-f"><label>Location <span style="color:#c0392b">*</span></label><input type="text" id="pcPLoc" list="pcPLocList" placeholder="Type to search location…" value="' + esc(PC.pLoc || '') + '" onchange="PC.pLoc=this.value.trim().toUpperCase()"/></div>' +
+        '<div class="ap-note" style="padding-bottom:12px">The location stays for the next items — change it when you move to another location.</div></div></div>' +
+      '<div class="pc-card"><h2>Add Item to Cart</h2>' +
+        '<div class="pc-grid" style="grid-template-columns:minmax(260px,2.2fr) minmax(150px,1fr) minmax(110px,.7fr) minmax(150px,1.2fr)">' +
+        '<div class="ap-f"><label>Item — search code or description <span style="color:#c0392b">*</span></label><input type="text" id="pcPCode" list="pcPItemList" oninput="pcPShowDesc()" placeholder="Type code or description…"/></div>' +
+        '<div class="ap-f"><label>Expiry date <span style="color:#c0392b">*</span></label><input type="date" id="pcPExp"/></div>' +
+        '<div class="ap-f"><label>Pre-count <span style="color:#c0392b">*</span></label><input type="number" id="pcPQty" min="0" step="any" placeholder="0" onkeydown="if(event.key===\'Enter\')pcPAdd()"/></div>' +
+        '<div class="ap-f"><label>Remarks</label><input type="text" id="pcPRem" placeholder="optional" onkeydown="if(event.key===\'Enter\')pcPAdd()"/></div></div>' +
+        '<div class="ap-ro" id="pcPDesc" style="margin:6px 0 0;min-height:1em"></div>' +
+        '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:center">' +
+          '<label class="pc-toggle"><input type="checkbox" id="pcPNoExp" onchange="var e=document.getElementById(\'pcPExp\');e.disabled=this.checked;if(this.checked)e.value=\'\'"/> No expiry</label>' +
+          '<label class="pc-toggle" title="The qty is Advance stock (its own row)"><input type="checkbox" id="pcPAdv"/> Advance stock</label>' +
+          '<span style="flex:1"></span>' +
+          '<button class="pc-big blue" onclick="pcPAdd()">+ Add to Cart</button><button class="pc-big red" onclick="pcPClear()">Clear</button></div></div>' +
+      '<div class="pc-card"><h2>🛒 Cart Items <span class="n" id="pcPCartN">(0 items)</span></h2><div id="pcPCart"></div></div>' +
+      '<div class="pc-card" id="pcPMine"></div>';
+  }
+  document.getElementById('pcBody').innerHTML = h; pcFlat(!ro);
   if (!ro){ pcPCart(); pcPMine(); }
+}
+function pcPClear(){
+  ['pcPCode','pcPQty','pcPRem','pcPExp'].forEach(function(id){ var e = document.getElementById(id); if (e){ e.value = ''; e.disabled = false; } });
+  ['pcPNoExp','pcPAdv'].forEach(function(id){ var e = document.getElementById(id); if (e) e.checked = false; });
+  var d = document.getElementById('pcPDesc'); if (d) d.textContent = ''; document.getElementById('pcPCode').focus();
 }
 function pcPShowDesc(){ var c = document.getElementById('pcPCode').value, it = pcDesc(c); document.getElementById('pcPDesc').textContent = c.trim() ? (it ? it.description + ' · ' + (it.unit || '') : 'not in the item list') : ''; }
 function pcPAdd(){
@@ -2214,12 +2259,13 @@ function pcPAdd(){
 }
 function pcPCart(){
   var el = document.getElementById('pcPCart'); if (!el) return; var c = PC.pcart || [];
-  el.innerHTML = c.length ? '<table class="ap-tbl" style="margin-bottom:8px"><tr><th>#</th><th>Location</th><th>Code</th><th>Description</th><th>Unit</th><th>Expiry</th><th style="text-align:right">Pre-count</th><th>Remarks</th><th></th></tr>' +
+  var n = document.getElementById('pcPCartN'); if (n) n.textContent = '(' + c.length + ' item' + (c.length === 1 ? '' : 's') + ' · up to 10)';
+  el.innerHTML = (c.length ? '<div class="ap-scroll"><table class="ap-tbl"><tr><th>#</th><th>Location</th><th>Code</th><th>Description</th><th>Unit</th><th>Expiry</th><th style="text-align:right">Pre-count</th><th>Remarks</th><th></th></tr>' +
     c.map(function(r, i){ return '<tr><td>' + (i + 1) + '</td><td>' + esc(r.location) + '</td><td>' + esc(r.item_code) + '</td><td>' + esc(r.description) + '</td><td>' + esc(r.unit || '') + '</td>' +
-      '<td>' + (r.no_expiry ? 'No expiry' : esc(toMDY(r.expiry_date))) + (r.is_advance ? ' <span class="ap-tag warn">ADVANCE</span>' : '') + '</td><td style="text-align:right">' + pcN(r.qty) + '</td><td>' + esc(r.remarks) + '</td>' +
-      '<td><button class="ap-btn sm red" onclick="PC.pcart.splice(' + i + ',1);pcPCart()">✕</button></td></tr>'; }).join('') +
-    '</table><div class="ap-actions" style="margin-top:4px"><button class="ap-btn green" onclick="pcPSubmit()">✔ Submit ' + c.length + ' item(s)</button><span class="ap-note">' + c.length + ' / 10</span></div>'
-    : '<div class="ap-note" style="margin-bottom:10px">No item added yet.</div>';
+      '<td>' + (r.no_expiry ? 'No expiry' : esc(toMDY(r.expiry_date))) + (r.is_advance ? ' <span class="ap-tag warn">ADVANCE</span>' : '') + '</td><td style="text-align:right"><b>' + pcN(r.qty) + '</b></td><td>' + esc(r.remarks) + '</td>' +
+      '<td><button class="ap-btn sm red" onclick="PC.pcart.splice(' + i + ',1);pcPCart()">✕</button></td></tr>'; }).join('') + '</table></div>'
+    : '<div class="pc-cart-empty">No items added yet. Use the form above to add items.</div>') +
+    '<hr style="border:none;border-top:1px solid #eef2f7;margin:14px 0"/><div style="display:flex;justify-content:flex-end"><button class="pc-big green" onclick="pcPSubmit()"' + (c.length ? '' : ' disabled') + '>✅ Submit Pre-count' + (c.length ? ' (' + c.length + ')' : '') + '</button></div>';
 }
 function pcPSubmit(){
   var c = PC.pcart || []; if (!c.length) return;
@@ -2249,9 +2295,9 @@ function pcPLists(){ pcPMine(); pcPList(); }
 function pcPMine(){
   var el = document.getElementById('pcPMine'); if (!el) return;
   var mine = (PC.pre || []).filter(function(r){ return r.encoded_by === ME.username && pcDay_(r.created_at) === TODAY_STR; });
-  if (!mine.length){ el.innerHTML = '<div class="ap-h" style="margin-top:18px">Your pre-count today</div><div class="ap-note">Nothing submitted by you today yet. Older entries → 📜 Pre-count History.</div>'; return; }
+  if (!mine.length){ el.innerHTML = '<h2>🕘 Your pre-count today</h2><div class="pc-cart-empty">Nothing submitted by you today yet. Older entries → 📜 Pre-count History.</div>'; return; }
   var batches = []; mine.forEach(function(r){ var b = batches.find(function(x){ return x.b === r.batch_no; }); if (!b){ b = { b: r.batch_no, at: r.created_at, rows: [] }; batches.push(b); } b.rows.push(r); });
-  el.innerHTML = '<div class="ap-h" style="margin-top:18px">Your pre-count today — ' + mine.length + ' row(s) in ' + batches.length + ' submit(s)</div>' +
+  el.innerHTML = '<h2>🕘 Your pre-count today <span class="n">(' + mine.length + ' row(s) in ' + batches.length + ' submit(s))</span></h2>' +
     '<div class="ap-hint">✎ to change a row, 🗑 to delete it. Then check tab 3 Pre-count vs System.</div>' +
     batches.map(function(b, k){ return '<div class="ap-note" style="margin:8px 0 4px">' + (k === 0 ? '<b>Last submit</b> · ' : '') + esc(toMDYTime(b.at)) + ' · ' + b.rows.length + ' row(s)</div>' +
       '<div class="ap-scroll"><table class="ap-tbl">' + PC_PHEAD(false) + b.rows.map(function(r){ return pcPRowHtml(r, false); }).join('') + '</table></div>'; }).join('');
@@ -2378,29 +2424,34 @@ async function pcCount(){
     document.getElementById('pcBody').innerHTML = h; pcCList(); return;
   }
   if (!ro){
-    h += '<div class="ap-h">Encode the count — add up to 10 items, then Submit</div>' +
-      '<div class="rp-filters"><div class="ap-f"><label>Count day</label><select id="pcCDay">' + dayOpts + '</select></div>' +
-      '<div class="ap-f" style="min-width:240px"><label>Location *</label><input type="text" id="pcCLoc" list="pcCLocList"/>' + apDl('pcCLocList', locs) + '</div></div>' +
-      '<div class="rp-filters" style="align-items:flex-end">' +
-      '<div class="ap-f" style="min-width:300px;flex:1" id="pcCCodeBox"><label>Item — search code or description</label><input type="text" id="pcCCode" list="pcCItemList" oninput="pcCShowDesc()" placeholder="Type to search…"/><datalist id="pcCItemList">' +
-        items.map(pcItemOpt).join('') + '</datalist>' +
-        '<div class="ap-ro" id="pcCDesc" style="margin-top:3px"></div></div>' +
-      '<div class="ap-f" id="pcCAddBox" style="display:none;min-width:260px"><label>Description (for add code)</label><input type="text" id="pcCAddD"/></div>' +
-      '<div class="ap-f" id="pcCAddUBox" style="display:none;min-width:90px"><label>Unit</label><input type="text" id="pcCAddU"/></div>' +
-      '<label style="display:flex;gap:5px;align-items:center;font-size:.8rem;margin-bottom:8px"><input type="checkbox" id="pcCToAdd" onchange="pcCToggle()"/> For add code</label>' +
-      '<div class="ap-f" style="min-width:150px"><label>Expiry date *</label><input type="date" id="pcCExp"/></div>' +
-      '<label style="display:flex;gap:5px;align-items:center;font-size:.8rem;margin-bottom:8px"><input type="checkbox" id="pcCNoExp" onchange="pcCToggle()"/> No expiry</label>' +
-      '<label style="display:flex;gap:5px;align-items:center;font-size:.8rem;margin-bottom:8px" title="Tick when this qty is the Advance stock (its own row on the Count Sheet)"><input type="checkbox" id="pcCAdv"/> Advance</label>' +
-      '<div class="ap-f" style="min-width:100px;max-width:120px"><label>Count *</label><input type="number" id="pcCQty" min="0" step="any" onkeydown="if(event.key===\'Enter\')pcCAdd()"/></div>' +
-      '<div class="ap-f" style="min-width:160px"><label>Remarks</label><input type="text" id="pcCRem" onkeydown="if(event.key===\'Enter\')pcCAdd()"/></div>' +
-      '<button class="ap-btn" onclick="pcCAdd()" style="margin-bottom:2px">+ Add</button></div>' +
-      '<div id="pcCCart"></div>';
+    var req = ' <span style="color:#c0392b">*</span>';
+    h = pcStepsHtml('Pick the count day and the location', 'Add the counted items to the cart (up to 10)', 'Submit the cart') +
+      '<div class="pc-card"><h2>📍 Count Day & Location <span class="r"><button class="pc-big purple" onclick="PC.cview=\'history\';PC.editId=null;PC.histQ=null;pcCount()">📜 Counted History</button></span></h2>' +
+        '<div class="pc-grid" style="grid-template-columns:minmax(170px,240px) minmax(220px,360px) 1fr"><div class="ap-f"><label>Count day</label><select id="pcCDay">' + dayOpts + '</select></div>' +
+        '<div class="ap-f"><label>Location' + req + '</label><input type="text" id="pcCLoc" list="pcCLocList" placeholder="Type to search location…"/>' + apDl('pcCLocList', locs) + '</div>' +
+        '<div class="ap-note" style="padding-bottom:12px">The day and location stay for the next items.</div></div></div>' +
+      '<div class="pc-card"><h2>Add Item to Cart</h2>' +
+        '<div class="pc-grid" style="grid-template-columns:minmax(260px,2.2fr) minmax(150px,1fr) minmax(110px,.7fr) minmax(150px,1.2fr)">' +
+        '<div class="ap-f" id="pcCCodeBox"><label>Item — search code or description' + req + '</label><input type="text" id="pcCCode" list="pcCItemList" oninput="pcCShowDesc()" placeholder="Type code or description…"/><datalist id="pcCItemList">' + items.map(pcItemOpt).join('') + '</datalist></div>' +
+        '<div class="ap-f" id="pcCAddBox" style="display:none"><label>Description (for add code)' + req + '</label><input type="text" id="pcCAddD" placeholder="Type the description"/></div>' +
+        '<div class="ap-f"><label>Expiry date' + req + '</label><input type="date" id="pcCExp"/></div>' +
+        '<div class="ap-f"><label>Count' + req + '</label><input type="number" id="pcCQty" min="0" step="any" placeholder="0" onkeydown="if(event.key===\'Enter\')pcCAdd()"/></div>' +
+        '<div class="ap-f"><label>Remarks</label><input type="text" id="pcCRem" placeholder="optional" onkeydown="if(event.key===\'Enter\')pcCAdd()"/></div></div>' +
+        '<div class="ap-ro" id="pcCDesc" style="margin:6px 0 0;min-height:1em"></div>' +
+        '<div class="pc-grid" id="pcCAddUBox" style="display:none;grid-template-columns:minmax(120px,200px);margin-top:8px"><div class="ap-f"><label>Unit (for add code)' + req + '</label><input type="text" id="pcCAddU" placeholder="e.g. PCS"/></div></div>' +
+        '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:center">' +
+          '<label class="pc-toggle" title="The item has no code yet — the Approver gives it later"><input type="checkbox" id="pcCToAdd" onchange="pcCToggle()"/> For add code</label>' +
+          '<label class="pc-toggle"><input type="checkbox" id="pcCNoExp" onchange="pcCToggle()"/> No expiry</label>' +
+          '<label class="pc-toggle" title="Tick when this qty is the Advance stock (its own row on the Count Sheet)"><input type="checkbox" id="pcCAdv"/> Advance stock</label>' +
+          '<span style="flex:1"></span>' +
+          '<button class="pc-big blue" onclick="pcCAdd()">+ Add to Cart</button><button class="pc-big red" onclick="pcCClear()">Clear</button></div></div>' +
+      '<div class="pc-card"><h2>🛒 Cart Items <span class="n" id="pcCCartN">(0 items)</span></h2><div id="pcCCart"></div></div>';
   }
-  if (pcIsApv()) h += '<div id="pcToAdd"></div>';
-  if (!ro) h += '<div id="pcCMine"></div>';
+  if (pcIsApv()) h += '<div' + (ro ? '' : ' class="pc-card"') + ' id="pcToAdd"></div>';
+  if (!ro) h += '<div class="pc-card" id="pcCMine"></div>';
   h += '<datalist id="pcCEItemList">' + items.map(pcItemOpt).join('') + '</datalist>' + apDl('pcCELocList', locs);
   document.getElementById('pcBody').innerHTML = h;
-  if (!ro){ document.getElementById('pcCDay').value = dSel; pcCCart(); }
+  if (!ro){ document.getElementById('pcCDay').value = dSel; pcCCart(); pcFlat(true); }
   pcCLists(); if (pcIsApv()) pcToAddPanel();
 }
 function pcCLists(){ pcCMine(); pcCList(); }
@@ -2432,9 +2483,9 @@ var PC_CHEAD = function(withBy){ return '<tr><th>Day</th><th>Location</th><th>Co
 function pcCMine(){
   var el = document.getElementById('pcCMine'); if (!el) return;
   var mine = (PC.counts || []).filter(function(r){ return r.encoded_by === ME.username && pcDay_(r.created_at) === TODAY_STR; });
-  if (!mine.length){ el.innerHTML = '<div class="ap-h" style="margin-top:18px">Your count today</div><div class="ap-note">Nothing submitted by you today yet. Older entries → 📜 Counted History.</div>'; return; }
+  if (!mine.length){ el.innerHTML = '<h2>🕘 Your count today</h2><div class="pc-cart-empty">Nothing submitted by you today yet. Older entries → 📜 Counted History.</div>'; return; }
   var batches = []; mine.forEach(function(r){ var b = batches.find(function(x){ return x.b === r.batch_no; }); if (!b){ b = { b: r.batch_no, at: r.created_at, rows: [] }; batches.push(b); } b.rows.push(r); });
-  el.innerHTML = '<div class="ap-h" style="margin-top:18px">Your count today — ' + mine.length + ' row(s) in ' + batches.length + ' submit(s)</div>' +
+  el.innerHTML = '<h2>🕘 Your count today <span class="n">(' + mine.length + ' row(s) in ' + batches.length + ' submit(s))</span></h2>' +
     '<div class="ap-hint">✎ to change a row, 🗑 to delete it — the Approver is told in To Do. Older entries and the other encoders\' → 📜 Counted History.</div>' +
     batches.map(function(b, k){ return '<div class="ap-note" style="margin:8px 0 4px">' + (k === 0 ? '<b>Last submit</b> · ' : '') + esc(toMDYTime(b.at)) + ' · ' + b.rows.length + ' row(s)</div>' +
       '<div class="ap-scroll"><table class="ap-tbl">' + PC_CHEAD(false) + b.rows.map(function(r){ return pcCRowHtml(r, false); }).join('') + '</table></div>'; }).join('');
@@ -2447,6 +2498,11 @@ function pcCEditSave(id){
   if (g('pcE_addD')){ p.add_description = g('pcE_addD').value; p.add_unit = g('pcE_addU').value; }
   pcDo('rpci_count_edit', { p_id: id, p: p }, function(d){ return d.changed ? 'Count row changed: ' + esc(d.changes) + (ME.role === 'Approver' ? '' : ' — the Approver will check it (To Do).') : 'Nothing changed.'; },
     async function(){ PC.editId = null; await pcLoadCounts(true); pcCLists(); if (pcIsApv()) pcToAddPanel(); });
+}
+function pcCClear(){
+  ['pcCCode','pcCAddD','pcCAddU','pcCQty','pcCRem','pcCExp'].forEach(function(id){ var e = document.getElementById(id); if (e){ e.value = ''; } });
+  ['pcCToAdd','pcCNoExp','pcCAdv'].forEach(function(id){ var e = document.getElementById(id); if (e) e.checked = false; });
+  pcCToggle(); var d = document.getElementById('pcCDesc'); if (d) d.textContent = ''; document.getElementById('pcCCode').focus();
 }
 function pcCShowDesc(){ var c = document.getElementById('pcCCode').value.trim().toUpperCase(), it = pcDesc(c); document.getElementById('pcCDesc').textContent = c ? (it ? it.description + ' · ' + (it.unit || '') : 'not in the item list — tick "For add code"') : ''; }
 function pcCToggle(){
@@ -2477,11 +2533,14 @@ function pcCAdd(){
   pcCCart(); document.getElementById(add ? 'pcCAddD' : 'pcCCode').focus();
 }
 function pcCCart(){
-  var el = document.getElementById('pcCCart'); if (!el) return;
-  el.innerHTML = PC.cart.length ? '<table class="ap-tbl" style="margin-bottom:8px"><tr><th>#</th><th>Location</th><th>Code</th><th>Description</th><th>Unit</th><th>Expiry</th><th style="text-align:right">Count</th><th>Remarks</th><th></th></tr>' +
-    PC.cart.map(function(r, i){ return '<tr><td>' + (i + 1) + '</td><td>' + esc(r.location) + '</td><td>' + (r.to_add ? '<span class="ap-tag warn">TO ADD</span>' : esc(r.item_code)) + '</td><td>' + esc(r.description) + '</td><td>' + esc(r.unit || '') + '</td><td>' + (r.no_expiry ? 'No expiry' : esc(toMDY(r.expiry_date))) + (r.is_advance ? ' <span class="ap-tag warn">ADVANCE</span>' : '') + '</td><td style="text-align:right">' + pcN(r.qty) + '</td><td>' + esc(r.remarks) + '</td><td><button class="ap-btn sm red" onclick="PC.cart.splice(' + i + ',1);pcCCart()">✕</button></td></tr>'; }).join('') +
-    '</table><div class="ap-actions" style="margin-top:4px"><button class="ap-btn green" onclick="pcCSubmit()">✔ Submit ' + PC.cart.length + ' item(s)</button><span class="ap-note">' + PC.cart.length + ' / 10</span></div>'
-    : '<div class="ap-note" style="margin-bottom:10px">No item added yet.</div>';
+  var el = document.getElementById('pcCCart'); if (!el) return; var c = PC.cart || [];
+  var n = document.getElementById('pcCCartN'); if (n) n.textContent = '(' + c.length + ' item' + (c.length === 1 ? '' : 's') + ' · up to 10)';
+  el.innerHTML = (c.length ? '<div class="ap-scroll"><table class="ap-tbl"><tr><th>#</th><th>Location</th><th>Code</th><th>Description</th><th>Unit</th><th>Expiry</th><th style="text-align:right">Count</th><th>Remarks</th><th></th></tr>' +
+    c.map(function(r, i){ return '<tr><td>' + (i + 1) + '</td><td>' + esc(r.location) + '</td><td>' + (r.to_add ? '<span class="ap-tag warn">TO ADD</span>' : esc(r.item_code)) + '</td><td>' + esc(r.description) + '</td><td>' + esc(r.unit || '') + '</td>' +
+      '<td>' + (r.no_expiry ? 'No expiry' : esc(toMDY(r.expiry_date))) + (r.is_advance ? ' <span class="ap-tag warn">ADVANCE</span>' : '') + '</td><td style="text-align:right"><b>' + pcN(r.qty) + '</b></td><td>' + esc(r.remarks) + '</td>' +
+      '<td><button class="ap-btn sm red" onclick="PC.cart.splice(' + i + ',1);pcCCart()">✕</button></td></tr>'; }).join('') + '</table></div>'
+    : '<div class="pc-cart-empty">No items added yet. Use the form above to add items.</div>') +
+    '<hr style="border:none;border-top:1px solid #eef2f7;margin:14px 0"/><div style="display:flex;justify-content:flex-end"><button class="pc-big green" onclick="pcCSubmit()"' + (c.length ? '' : ' disabled') + '>✅ Submit Count' + (c.length ? ' (' + c.length + ')' : '') + '</button></div>';
 }
 function pcCSubmit(){
   if (!PC.cart.length) return;
@@ -2519,7 +2578,7 @@ function pcCDel(id){
 function pcToAddPanel(){
   var el = document.getElementById('pcToAdd'); if (!el) return;
   var rows = (PC.counts || []).filter(function(r){ return !r.item_code; });
-  el.innerHTML = '<div class="ap-h">TO ADD — give the code (Approver)</div>' + (rows.length ?
+  el.innerHTML = (el.classList.contains('pc-card') ? '<h2>🏷 TO ADD — give the code (Approver) <span class="n">(' + rows.length + ')</span></h2>' : '<div class="ap-h">TO ADD — give the code (Approver)</div>') + (rows.length ?
     '<div class="ap-hint">Make the item code first in Approvals → Master Lists → Item Codes if it is new. Tick the rows that get the same code.</div>' +
     '<table class="ap-tbl"><tr><th></th><th>Day</th><th>Location</th><th>Description (typed)</th><th>Unit</th><th>Expiry</th><th style="text-align:right">Count</th><th>By</th></tr>' +
     rows.map(function(r){ return '<tr><td><input type="checkbox" class="pcTaChk" value="' + r.id + '"/></td><td>' + r.day_no + '</td><td>' + esc(r.location) + '</td><td>' + esc(r.add_description || '') + '</td><td>' + esc(r.add_unit || '') + '</td><td>' + (r.no_expiry ? 'No expiry' : esc(toMDY(r.expiry_date))) + '</td><td style="text-align:right">' + pcN(r.qty) + '</td><td class="ap-ro">' + esc(r.encoded_by || '') + '</td></tr>'; }).join('') +
