@@ -2603,7 +2603,80 @@ function pcTaAssign(){
 }
 
 // ── 4 Reconcile ──────────────────────────────────────────────────────────────────
+// ── 5 Physical Count Monitoring: SUMMARY / PER LOCATION (update 106) · Reconcile marks (MMS only) ──
+var PC_MCOLS = ['CATEGORY','ITEM CODE','ITEM DESCRIPTION','UNIT','DELIVERIES DURING COUNT','ISSUANCE DURING COUNT','COUNT','TOTAL','LOCATION','EXPIRY DATE'];
+function pcMonSwitch(){
+  var v = PC.mview || 'sum', b = function(k, t, col){ return '<button class="pc-big ' + (v === k ? col : '') + '" style="' + (v === k ? '' : 'background:#eef2f7;color:#3b4a5e;box-shadow:none') + '" onclick="PC.mview=\'' + k + '\';pcRecon()">' + t + '</button>'; };
+  var p = PC.per, last = [p.day4, p.day3, p.day2, p.day1].find(Boolean);
+  return '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">' + b('sum', '📊 Summary', 'blue') + b('loc', '📍 Per Location', 'blue') +
+    (ME.role === 'Accounting' ? '' : b('rec', '⚖ Reconcile / Marks (MMS)', 'purple')) +
+    '<span class="ap-note" style="margin-left:auto">' + (p.day1 ? 'During count: <b>' + esc(toMDY(p.day1)) + (last && last !== p.day1 ? ' – ' + esc(toMDY(last)) : '') + '</b>' : '⚠ Set Count Day 1 in ✎ Period to show the deliveries / issuance during the count') + '</span></div>';
+}
 async function pcRecon(){
+  if ((PC.mview || 'sum') === 'rec' && ME.role !== 'Accounting') return pcReconMarks();
+  try { var r = await sb.rpc('rpci_monitor', { p_period: PC.per.id }); if (r.error) throw r.error; PC.mon = (r.data || []).map(function(x){ x.total = Number(x.count_qty) + Number(x.issuance) + Number(x.deliveries); return x; }); }
+  catch(e){ pcMsg('err', '❌ ' + esc(errText(e)) + (/rpci_monitor/.test(errText(e)) ? ' — run update 106 in Supabase.' : '')); return; }
+  return (PC.mview || 'sum') === 'loc' ? pcMonLoc() : pcMonSum();
+}
+function pcMonSumRows(){
+  var by = {}, order = [];
+  PC.mon.forEach(function(x){ var o = by[x.item_code];
+    if (!o){ o = by[x.item_code] = { category: x.category, item_code: x.item_code, description: x.description, uom: x.uom, deliveries: 0, issuance: 0, count_qty: 0, total: 0, locs: [], exps: [] }; order.push(o); }
+    o.deliveries += Number(x.deliveries); o.issuance += Number(x.issuance); o.count_qty += Number(x.count_qty); o.total += x.total;
+    var L = pcLocName(x.location); if (o.locs.indexOf(L) === -1) o.locs.push(L);
+    var e = x.expiry_date ? toMDY(x.expiry_date) : 'No expiry'; if (o.exps.indexOf(e) === -1) o.exps.push(e); });
+  order.sort(function(a, b){ return String(a.category || '').localeCompare(String(b.category || '')) || String(a.description || '').localeCompare(String(b.description || '')); });
+  return order;
+}
+function pcMonTable(rows, sum){
+  var T = function(k){ return rows.reduce(function(a, r){ return a + Number(r[k] || 0); }, 0); };
+  return rows.length ? '<div class="ap-scroll" style="max-height:620px"><table class="ap-tbl"><tr>' + PC_MCOLS.map(function(c, i){ return '<th' + (i >= 4 && i <= 7 ? ' style="text-align:right"' : '') + '>' + c + '</th>'; }).join('') + '</tr>' +
+    rows.map(function(r){ return '<tr><td>' + esc(r.category || '') + '</td><td>' + esc(r.item_code) + '</td><td>' + esc(r.description || '') + '</td><td>' + esc(r.uom || '') + '</td>' +
+      '<td style="text-align:right">' + (Number(r.deliveries) ? pcN(r.deliveries) : '0') + '</td><td style="text-align:right">' + (Number(r.issuance) ? pcN(r.issuance) : '0') + '</td>' +
+      '<td style="text-align:right">' + pcN(r.count_qty) + '</td><td style="text-align:right;font-weight:700;background:#f4f8fc">' + pcN(r.total) + '</td>' +
+      '<td>' + (sum ? r.locs.map(esc).join('<br>') : esc(pcLocName(r.location))) + '</td><td>' + (sum ? r.exps.map(esc).join('<br>') : esc(r.expiry_date ? toMDY(r.expiry_date) : 'No expiry')) + '</td></tr>'; }).join('') +
+    '<tr style="font-weight:800;background:#eef2f7"><td colspan="4" style="text-align:right">TOTAL (' + rows.length + ' item' + (rows.length === 1 ? '' : 's') + ')</td><td style="text-align:right">' + pcN(T('deliveries')) + '</td><td style="text-align:right">' + pcN(T('issuance')) + '</td><td style="text-align:right">' + pcN(T('count_qty')) + '</td><td style="text-align:right">' + pcN(T('total')) + '</td><td colspan="2"></td></tr>' +
+    '</table></div>' : '<div class="ap-empty">Nothing counted yet.</div>';
+}
+function pcMonFilter(rows){ var q = ((document.getElementById('pcMQ') || {}).value || '').trim().toLowerCase(); return rows.filter(function(r){ return !q || [r.item_code, r.description, r.category].join(' ').toLowerCase().indexOf(q) !== -1; }); }
+function pcMonSum(){
+  var rows = pcMonSumRows(), locs = []; PC.mon.forEach(function(x){ var L = pcLocName(x.location); if (locs.indexOf(L) === -1) locs.push(L); });
+  document.getElementById('pcBody').innerHTML = pcMonSwitch() +
+    '<div class="rp-filters" style="align-items:flex-end"><div class="ap-f" style="min-width:260px"><label>Search</label><input type="text" id="pcMQ" placeholder="code / description / category" oninput="document.getElementById(\'pcMOut\').innerHTML=pcMonTable(pcMonFilter(pcMonSumRows()),true)"/></div>' +
+    '<span class="ap-tag" style="margin-bottom:10px">' + rows.length + ' item(s)</span><span class="ap-tag" style="margin-bottom:10px">' + locs.length + ' location(s)</span>' +
+    '<span style="flex:1"></span><button class="pc-big purple" onclick="pcMonExcel(true)">⬇ Excel — Summary</button></div>' +
+    '<div class="ap-hint">SUMMARY — one row per item, all locations together. TOTAL = COUNT + ISSUANCE + DELIVERIES during the count.</div>' +
+    '<div id="pcMOut">' + pcMonTable(rows, true) + '</div>';
+}
+function pcMonLoc(){
+  var locs = [], info = {};
+  PC.mon.forEach(function(x){ var L = pcLocName(x.location); if (locs.indexOf(L) === -1){ locs.push(L); info[L] = { items: [], cnt: 0 }; }
+    if (info[L].items.indexOf(x.item_code) === -1) info[L].items.push(x.item_code); info[L].cnt += Number(x.count_qty); });
+  locs.sort();
+  if (!PC.mLoc || locs.indexOf(PC.mLoc) === -1) PC.mLoc = locs[0] || '';
+  var rows = PC.mon.filter(function(x){ return pcLocName(x.location) === PC.mLoc; });
+  var label = function(L){ return L + '  —  ' + info[L].items.length + ' item(s) · count ' + pcN(info[L].cnt); };
+  document.getElementById('pcBody').innerHTML = pcMonSwitch() +
+    (locs.length ? pcLocBar('pcMLocSel', locs, PC.mLoc, label, 'pcMPick', '<button class="pc-big purple" onclick="pcMonExcel(false)">⬇ Excel — ' + esc(PC.mLoc) + '</button>') : '') +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px"><span class="ap-note" style="align-self:center">Items per location:</span>' +
+      locs.map(function(L){ return '<span class="ap-tag' + (L === PC.mLoc ? ' ok' : '') + '" style="cursor:pointer" data-l="' + esc(L) + '" onclick="pcMPick(this.dataset.l)">' + esc(L) + ' · ' + info[L].items.length + '</span>'; }).join('') + '</div>' +
+    '<div class="rp-filters" style="align-items:flex-end"><div class="ap-f" style="min-width:260px"><label>Search in ' + esc(PC.mLoc) + '</label><input type="text" id="pcMQ" placeholder="code / description / category" oninput="pcMLocTable()"/></div></div>' +
+    '<div id="pcMOut"></div>' +
+    '<div style="margin-top:18px;padding-top:12px;border-top:1px dashed #d0d7e2;display:flex;gap:8px;flex-wrap:wrap"><span class="ap-note" style="align-self:center">All locations:</span>' +
+      '<button class="ap-btn sm gray" onclick="pcMonExcel(false, true)">⬇ Excel (all locations, per location)</button></div>';
+  pcMLocTable();
+}
+function pcMLocTable(){ document.getElementById('pcMOut').innerHTML = pcMonTable(pcMonFilter(PC.mon.filter(function(x){ return pcLocName(x.location) === PC.mLoc; })), false); }
+function pcMPick(L){ if (!L) return; PC.mLoc = L; pcMonLoc(); }
+function pcMonExcel(sum, all){
+  var aoa = [PC_MCOLS], rows;
+  if (sum) pcMonSumRows().forEach(function(r){ aoa.push([r.category || '', r.item_code, r.description || '', r.uom || '', r.deliveries, r.issuance, r.count_qty, r.total, r.locs.join(', '), r.exps.join(', ')]); });
+  else PC.mon.filter(function(x){ return all || pcLocName(x.location) === PC.mLoc; }).forEach(function(x){
+    aoa.push([x.category || '', x.item_code, x.description || '', x.uom || '', Number(x.deliveries), Number(x.issuance), Number(x.count_qty), x.total, pcLocName(x.location), x.expiry_date ? toMDY(x.expiry_date) : 'No expiry']); });
+  var ws = XLSX.utils.aoa_to_sheet(aoa), wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, sum ? 'Summary' : 'Per Location');
+  XLSX.writeFile(wb, 'Physical Count Monitoring ' + (sum ? 'Summary ' : all ? 'Per Location ' : PC.mLoc + ' ') + PC.per.unit + ' ' + pcSemName(PC.per) + '.xlsx');
+}
+async function pcReconMarks(){
   try { var r = await sb.rpc('rpci_recon_rows', { p_period: PC.per.id }); if (r.error) throw r.error; PC.recon = r.data || []; }
   catch(e){ pcMsg('err', '❌ ' + esc(errText(e))); return; }
   var locs = []; PC.recon.forEach(function(x){ var l = pcLocName(x.location); if (locs.indexOf(l) === -1) locs.push(l); }); locs.sort();
@@ -2622,9 +2695,9 @@ async function pcRecon(){
     '<div class="ap-f" style="min-width:220px"><label>Search</label><input type="text" id="pcRQ" oninput="pcRTable()" placeholder="code / description"/></div></div><div id="pcROut"></div>' +
     '<div style="margin-top:18px;padding-top:12px;border-top:1px dashed #d0d7e2;display:flex;gap:8px;flex-wrap:wrap"><span class="ap-note" style="align-self:center">All locations:</span>' +
       '<button class="ap-btn sm gray" onclick="pcRExcel(false)">⬇ Excel (all locations)</button></div>';
-  document.getElementById('pcBody').innerHTML = h; pcRTable();
+  document.getElementById('pcBody').innerHTML = pcMonSwitch() + h; pcRTable();
 }
-function pcRPick(L){ if (!L) return; PC.rLoc = L; pcRecon(); }
+function pcRPick(L){ if (!L) return; PC.rLoc = L; pcReconMarks(); }
 function pcRRows(all){
   var s = document.getElementById('pcRShow').value, q = document.getElementById('pcRQ').value.trim().toLowerCase();
   return PC.recon.filter(function(x){
