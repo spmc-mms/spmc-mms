@@ -1834,7 +1834,7 @@ function showPage(p){
 
 // ── PHYSICAL COUNT (RPCI) — update 97 ─────────────────────────────────────────
 var PC = { init: false, periods: [], per: null, tab: null, sheet: null, counts: null, cart: [], recon: null, sig: {}, acc: null, rep: null };
-var PC_ALL_TABS = [['pre', '1 Pre-count Sheet'], ['sheet', '2 Encode Pre-count'], ['prerecon', '3 Pre-count vs System'], ['count', '4 Count'], ['recon', '5 Count vs System'],
+var PC_ALL_TABS = [['pre', '1 Pre-count Sheet'], ['sheet', '2 Encode Pre-count'], ['prerecon', '3 Pre-count vs System'], ['count', '4 Count'], ['recon', '5 Physical Count Monitoring'],
                    ['acctg', '6 Accounting'], ['rpci', '7 RPCI'], ['post', '8 Post / Beg. Balance']];
 function pcSemName(p){ return p.title || ((p.semester == 1 ? '1st' : '2nd') + ' Semester ' + (p.year || String(p.as_of).slice(0, 4))); }
 var PC_MARKS = ['OK', 'NEEDS RIS', 'NEEDS PO', 'ADJUST'];
@@ -1852,7 +1852,7 @@ function pcIsMgr(){ return ME.role === 'Approver' || ME.role === 'Admin'; }
 function pcCanEnc(){ return ['Admin','Approver','Encoder','Viewer'].indexOf(ME.role) !== -1; }
 function pcOpen(){ return PC.per && PC.per.status === 'OPEN'; }
 function pcTabs(){
-  if (ME.role === 'Accounting') return PC_ALL_TABS.filter(function(t){ return t[0] === 'acctg' || t[0] === 'rpci'; });
+  if (ME.role === 'Accounting') return [['recon', '📋 Physical Count Monitoring']];   // Accounting: Physical Count Monitoring only
   return ME.role === 'Approver' ? PC_ALL_TABS.concat([['todo', '📝 To Do']]) : PC_ALL_TABS;   // To Do: the Approver only
 }
 function pcLocName(l){ return l || '(NO LOCATION)'; }
@@ -2182,6 +2182,16 @@ function pcPrintSheet(kind, loc){
 }
 
 // ── 2 Encode Pre-count — encode only, like the Count (update 105) ─────────────────
+// location picker with ◀ ▶ (one location at a time)
+function pcLocBar(id, locs, cur, label, onPick, right){
+  var i = locs.indexOf(cur);
+  return '<div class="pc-card" style="padding:14px 18px"><div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">' +
+    '<div class="ap-f" style="margin:0;min-width:320px;flex:1;max-width:560px"><label>📍 Location (' + locs.length + ')</label><select id="' + id + '" onchange="' + onPick + '(this.value)" style="font-weight:700">' +
+      locs.map(function(L){ return '<option value="' + esc(L) + '"' + (L === cur ? ' selected' : '') + '>' + esc(label(L)) + '</option>'; }).join('') + '</select></div>' +
+    '<button class="pc-big blue" style="padding:10px 14px" title="Previous location"' + (i <= 0 ? ' disabled' : '') + ' data-l="' + esc(locs[i - 1] || '') + '" onclick="' + onPick + '(this.dataset.l)">◀</button>' +
+    '<button class="pc-big blue" style="padding:10px 14px" title="Next location"' + (i < 0 || i >= locs.length - 1 ? ' disabled' : '') + ' data-l="' + esc(locs[i + 1] || '') + '" onclick="' + onPick + '(this.dataset.l)">▶</button>' +
+    '<span style="flex:1"></span>' + (right || '') + '</div></div>';
+}
 function pcFlat(on){ var el = document.getElementById('pcPanel'); if (el) el.classList.toggle('pc-flat', !!on); }
 // the 3-step strip on top of the encode screens
 function pcStepsHtml(a, b, c){
@@ -2330,32 +2340,31 @@ function pcPDel(id){
 // ── 3 Pre-count vs System — per location: variance, adjustment (+ / −) → adjusted pre-count → Count Sheet ──
 async function pcPreRecon(){
   try { await pcLoadSheet(true); } catch(e){ pcMsg('err', '❌ ' + esc(errText(e))); return; }
-  var locs = pcSheetLocs(PC.sheet);
-  var sum = locs.map(function(L){
+  var locs = pcSheetLocs(PC.sheet), info = {};
+  locs.forEach(function(L){
     var rs = PC.sheet.filter(function(r){ return pcLocName(r.location) === L; }), saved = rs.some(function(r){ return r.precount_saved; });
-    var v = rs.filter(function(r){ return saved && Number(r.encoded_qty || 0) !== Number(r.system_qty); });
-    var a = rs.filter(function(r){ return Number(r.adj || 0) !== 0; });
-    var left = rs.filter(function(r){ return saved && Number(r.precount) !== Number(r.system_qty); });
-    return { L: L, n: rs.length, saved: saved, nv: v.length, na: a.length, nl: left.length, sys: rs.reduce(function(t, r){ return t + Number(r.system_qty || 0); }, 0),
-             pre: saved ? rs.reduce(function(t, r){ return t + Number(r.precount || 0); }, 0) : null };
+    info[L] = { saved: saved, nl: rs.filter(function(r){ return saved && Number(r.precount) !== Number(r.system_qty); }).length };
   });
   if (!PC.prLoc || locs.indexOf(PC.prLoc) === -1) PC.prLoc = locs[0] || '';
-  var notEnc = sum.filter(function(x){ return !x.saved; }).length;
-  var h = '<div class="ap-hint">Per location: the encoded pre-count vs the system balance. Reconcile it with the <b>Adjustment (+ / −)</b> → the <b>adjusted pre-count</b>. Save, then print the <b>Count Sheet</b> — its PRE-COUNT column is the adjusted pre-count. This page is not printed.</div>' +
-    '<div style="margin:-6px 0 12px;display:flex;gap:6px;flex-wrap:wrap"><span class="ap-tag">' + locs.length + ' location(s)</span><span class="ap-tag ' + (notEnc ? 'warn' : 'ok') + '">' + notEnc + ' not encoded yet</span></div>' +
-    '<div class="ap-scroll" style="max-height:300px"><table class="ap-tbl"><tr><th>Location</th><th style="text-align:right">Rows</th><th>Pre-count</th><th style="text-align:right">System qty</th><th style="text-align:right">Adjusted pre-count qty</th><th style="text-align:right">With variance</th><th style="text-align:right">Adjusted</th><th></th></tr>' +
-    sum.map(function(x){ return '<tr' + (x.L === PC.prLoc ? ' style="background:#eef4fb"' : '') + '><td><a href="#" data-l="' + esc(x.L) + '" onclick="PC.prLoc=this.dataset.l;pcPreRecon();return false"><b>' + esc(x.L) + '</b></a></td><td style="text-align:right">' + x.n + '</td>' +
-      '<td>' + (x.saved ? '<span class="ap-tag ok">encoded</span>' : '<span class="ap-tag warn">not yet</span>') + '</td><td style="text-align:right">' + pcN(x.sys) + '</td><td style="text-align:right">' + (x.saved ? pcN(x.pre) : '') + '</td>' +
-      '<td style="text-align:right" class="' + (x.nl ? 'rp-out' : '') + '">' + (x.saved ? x.nl : '') + '</td><td style="text-align:right">' + (x.na || '') + '</td>' +
-      '<td class="nw"><button class="ap-btn sm" data-l="' + esc(x.L) + '" onclick="PC.prLoc=this.dataset.l;pcPreRecon()">Open</button> <button class="ap-btn sm gray" data-l="' + esc(x.L) + '" onclick="pcPrintSheet(\'count\', this.dataset.l)">🖨 Count Sheet</button></td></tr>'; }).join('') +
-    '</table></div>' +
-    '<div class="ap-actions"><button class="ap-btn gray" onclick="pcPrintSheet(\'count\', \'\')">🖨 Print Count Sheet (all locations)</button><button class="ap-btn gray" onclick="pcPrExcel()">⬇ Excel (all)</button></div>' +
+  var notEnc = locs.filter(function(L){ return !info[L].saved; }).length;
+  var label = function(L){ var x = info[L]; return L + '  —  ' + (x.saved ? 'encoded' + (x.nl ? ' · ' + x.nl + ' with variance' : ' · no variance') : 'not encoded yet'); };
+  var h = pcLocBar('pcPrLocSel', locs, PC.prLoc, label, 'pcPrPick',
+      '<button class="pc-big blue" data-l="' + esc(PC.prLoc) + '" onclick="if(Object.keys(PC.prDirty||{}).length&&!confirm(\'You have adjustments not saved yet. Print anyway (the sheet uses the saved ones)?\'))return;pcPrintSheet(\'count\', this.dataset.l)">🖨 Count Sheet — ' + esc(PC.prLoc) + '</button>') +
+    '<div class="ap-hint">Encoded pre-count vs the system balance of this location. Reconcile with the <b>Adjustment (+ / −)</b> → the <b>adjusted pre-count</b>, save, then print the <b>Count Sheet</b> (its PRE-COUNT = the adjusted pre-count). This page is not printed. ' +
+      '<span class="ap-tag ' + (notEnc ? 'warn' : 'ok') + '">' + notEnc + ' of ' + locs.length + ' location(s) not encoded yet</span></div>' +
     '<div class="ap-h" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><span>📍 ' + esc(PC.prLoc) + '</span>' +
       '<span style="display:flex;gap:8px;align-items:center"><select id="pcPrShow" onchange="PC.prShow=this.value;pcPrTable()" style="padding:6px 8px;border:1.5px solid #d0d7e2;border-radius:7px">' +
       '<option value="var"' + (PC.prShow !== 'all' ? ' selected' : '') + '>Variances / adjusted only</option><option value="all"' + (PC.prShow === 'all' ? ' selected' : '') + '>All rows</option></select>' +
       '<input type="text" id="pcPrQ" oninput="pcPrTable()" placeholder="find code / description" style="padding:6px 8px;border:1.5px solid #d0d7e2;border-radius:7px"/></span></div>' +
-    '<div id="pcPrOut"></div>';
+    '<div id="pcPrOut"></div>' +
+    '<div style="margin-top:18px;padding-top:12px;border-top:1px dashed #d0d7e2;display:flex;gap:8px;flex-wrap:wrap"><span class="ap-note" style="align-self:center">All locations:</span>' +
+      '<button class="ap-btn sm gray" onclick="pcPrintSheet(\'count\', \'\')">🖨 Print Count Sheet (all locations)</button><button class="ap-btn sm gray" onclick="pcPrExcel()">⬇ Excel (all)</button></div>';
   document.getElementById('pcBody').innerHTML = h; pcPrTable();
+}
+function pcPrPick(L){
+  if (!L) return;
+  if (Object.keys(PC.prDirty || {}).length && !confirm('You have adjustments not saved yet in ' + PC.prLoc + '. Leave them?')) { document.getElementById('pcPrLocSel').value = PC.prLoc; return; }
+  PC.prDirty = {}; PC.prLoc = L; pcPreRecon();
 }
 function pcPrRows(){
   var L = PC.prLoc, s = PC.prShow || 'var', q = (document.getElementById('pcPrQ') || {}).value || ''; q = q.trim().toLowerCase();
@@ -2378,8 +2387,8 @@ function pcPrTable(){
           '<td class="nw" style="text-align:center">' + (ed ? '<div style="display:inline-flex;gap:4px;align-items:center"><button class="ap-btn sm gray" style="margin:0" onclick="pcPrStep(' + i + ',-1)">−</button><input type="number" step="any" id="pcPrA' + i + '" value="' + (a || '') + '" placeholder="0" oninput="pcPrSet(' + i + ')" style="width:80px;text-align:right"/><button class="ap-btn sm gray" style="margin:0" onclick="pcPrStep(' + i + ',1)">+</button></div>' : (a ? (a > 0 ? '+' : '') + pcN(a) : '')) + '</td>' +
           '<td style="text-align:right;font-weight:700" id="pcPrF' + i + '">' + pcN(fin) + '</td><td style="text-align:right" id="pcPrV' + i + '" class="' + vc(fin - sys) + '">' + (fin - sys ? pcN(fin - sys) : '✓') + '</td>' +
           '<td>' + (ed ? '<input type="text" id="pcPrR' + i + '" value="' + esc(r.adj_remarks || '') + '" oninput="PC.prDirty[' + i + ']=true"/>' : esc(r.adj_remarks || '')) + (r.precount_remarks && r.precount_remarks !== r.adj_remarks ? '<div class="ap-ro">' + esc(r.precount_remarks) + '</div>' : '') + '</td></tr>'; }).join('') +
-      '</table></div>' + (ed ? '<div class="ap-actions"><button class="ap-btn green" onclick="pcPrSave()">💾 Save adjustments of ' + esc(PC.prLoc) + '</button>' +
-        '<button class="ap-btn" data-l="' + esc(PC.prLoc) + '" onclick="if(Object.keys(PC.prDirty||{}).length&&!confirm(\'You have adjustments not saved yet. Print anyway (the sheet uses the saved ones)?\'))return;pcPrintSheet(\'count\', this.dataset.l)">🖨 Count Sheet of ' + esc(PC.prLoc) + '</button></div>' : '')
+      '</table></div>' + (ed ? '<div class="ap-actions"><button class="pc-big green" onclick="pcPrSave()">💾 Save adjustments of ' + esc(PC.prLoc) + '</button>' +
+        '<button class="pc-big blue" data-l="' + esc(PC.prLoc) + '" onclick="if(Object.keys(PC.prDirty||{}).length&&!confirm(\'You have adjustments not saved yet. Print anyway (the sheet uses the saved ones)?\'))return;pcPrintSheet(\'count\', this.dataset.l)">🖨 Count Sheet — ' + esc(PC.prLoc) + '</button></div>' : '')
     : '<div class="ap-empty">' + ((PC.prShow || 'var') === 'var' ? 'No variance here — the pre-count matches the system. (Show "All rows" to adjust anyway.)' : 'No rows.') + '</div>');
 }
 function pcPrStep(i, d){ var el = document.getElementById('pcPrA' + i); el.value = (Number(el.value) || 0) + d; pcPrSet(i); }
@@ -2598,21 +2607,30 @@ async function pcRecon(){
   try { var r = await sb.rpc('rpci_recon_rows', { p_period: PC.per.id }); if (r.error) throw r.error; PC.recon = r.data || []; }
   catch(e){ pcMsg('err', '❌ ' + esc(errText(e))); return; }
   var locs = []; PC.recon.forEach(function(x){ var l = pcLocName(x.location); if (locs.indexOf(l) === -1) locs.push(l); }); locs.sort();
-  var cnt = PC.recon.filter(function(x){ return x.counted && Number(x.variance) !== 0; }), nc = PC.recon.filter(function(x){ return !x.counted; });
-  var unm = cnt.filter(function(x){ return ['ADJUST','OK'].indexOf(x.action || '') === -1; }).length;
-  var h = '<div class="ap-hint">Count vs the system now (a RIS or PO made after the count changes the system, so the variance goes down). Mark each variance: <b>NEEDS RIS</b> / <b>NEEDS PO</b> (make it, then it is fixed) or <b>ADJUST</b> (posted in step 8). Not-counted locations are not changed.</div>' +
-    '<div style="margin:-6px 0 12px;display:flex;gap:6px;flex-wrap:wrap"><span class="ap-tag">' + cnt.length + ' variance(s)</span><span class="ap-tag ' + (unm ? 'warn' : 'ok') + '">' + unm + ' not ready to post</span>' + (nc.length ? '<span class="ap-tag warn">' + nc.length + ' row(s) in locations not counted</span>' : '') + '</div>' +
+  var info = {};
+  locs.forEach(function(L){ var rs = PC.recon.filter(function(x){ return pcLocName(x.location) === L; });
+    info[L] = { counted: rs.some(function(x){ return x.counted; }), nv: rs.filter(function(x){ return x.counted && Number(x.variance) !== 0; }).length,
+                unm: rs.filter(function(x){ return x.counted && Number(x.variance) !== 0 && ['ADJUST','OK'].indexOf(x.action || '') === -1; }).length }; });
+  if (!PC.rLoc || locs.indexOf(PC.rLoc) === -1) PC.rLoc = locs.find(function(L){ return info[L].nv; }) || locs[0] || '';
+  var tv = locs.reduce(function(a, L){ return a + info[L].nv; }, 0), tu = locs.reduce(function(a, L){ return a + info[L].unm; }, 0), nc = locs.filter(function(L){ return !info[L].counted; }).length;
+  var label = function(L){ var x = info[L]; return L + '  —  ' + (!x.counted ? 'not counted yet' : x.nv ? x.nv + ' variance(s)' + (x.unm ? ' · ' + x.unm + ' not marked' : ' · all marked') : 'no variance'); };
+  var acc = ME.role === 'Accounting';
+  var h = pcLocBar('pcRLocSel', locs, PC.rLoc, label, 'pcRPick', '<button class="pc-big purple" onclick="pcRExcel(true)">⬇ Excel — ' + esc(PC.rLoc) + '</button>') +
+    '<div class="ap-hint">' + (acc ? 'The physical count vs the system, per location.' : 'Count vs the system now (a RIS or PO made after the count changes the system, so the variance goes down). Mark each variance: <b>NEEDS RIS</b> / <b>NEEDS PO</b> (make it, then it is fixed) or <b>ADJUST</b> (posted in step 8). Not-counted locations are not changed.') +
+      ' <span class="ap-tag">' + tv + ' variance(s) in all</span>' + (acc ? '' : ' <span class="ap-tag ' + (tu ? 'warn' : 'ok') + '">' + tu + ' not ready to post</span>') + (nc ? ' <span class="ap-tag warn">' + nc + ' location(s) not counted</span>' : '') + '</div>' +
     '<div class="rp-filters"><div class="ap-f"><label>Show</label><select id="pcRShow" onchange="pcRTable()"><option value="var">Variances only</option><option value="all">All rows</option><option value="nc">Not counted</option></select></div>' +
-    '<div class="ap-f" style="min-width:220px"><label>Location</label><select id="pcRLoc" onchange="pcRTable()"><option value="">All locations</option>' + apOpt(locs) + '</select></div>' +
-    '<div class="ap-f" style="min-width:200px"><label>Search</label><input type="text" id="pcRQ" oninput="pcRTable()"/></div>' +
-    '<button class="ap-btn gray" onclick="pcRExcel()">⬇ Excel</button></div><div id="pcROut"></div>';
+    '<div class="ap-f" style="min-width:220px"><label>Search</label><input type="text" id="pcRQ" oninput="pcRTable()" placeholder="code / description"/></div></div><div id="pcROut"></div>' +
+    '<div style="margin-top:18px;padding-top:12px;border-top:1px dashed #d0d7e2;display:flex;gap:8px;flex-wrap:wrap"><span class="ap-note" style="align-self:center">All locations:</span>' +
+      '<button class="ap-btn sm gray" onclick="pcRExcel(false)">⬇ Excel (all locations)</button></div>';
   document.getElementById('pcBody').innerHTML = h; pcRTable();
 }
-function pcRRows(){
-  var s = document.getElementById('pcRShow').value, L = document.getElementById('pcRLoc').value, q = document.getElementById('pcRQ').value.trim().toLowerCase();
+function pcRPick(L){ if (!L) return; PC.rLoc = L; pcRecon(); }
+function pcRRows(all){
+  var s = document.getElementById('pcRShow').value, q = document.getElementById('pcRQ').value.trim().toLowerCase();
   return PC.recon.filter(function(x){
-    return (s === 'all' || (s === 'var' && x.counted && Number(x.variance) !== 0) || (s === 'nc' && !x.counted)) && (!L || pcLocName(x.location) === L) &&
-      (!q || [x.item_code, x.description, x.remarks].join(' ').toLowerCase().indexOf(q) !== -1);
+    return (all || pcLocName(x.location) === PC.rLoc) &&
+      (all || s === 'all' || (s === 'var' && x.counted && Number(x.variance) !== 0) || (s === 'nc' && !x.counted)) &&
+      (all || !q || [x.item_code, x.description, x.remarks].join(' ').toLowerCase().indexOf(q) !== -1);
   });
 }
 function pcRTable(){
@@ -2628,7 +2646,7 @@ function pcRTable(){
         '<td>' + (ed ? '<select data-i="' + i + '" class="pcRMark"><option value=""></option>' + apOpt(PC_MARKS, x.action || '') + '</select>' : esc(x.action || '')) + '</td>' +
         '<td>' + (ed ? '<input type="text" data-i="' + i + '" class="pcRRem" value="' + esc(x.remarks || '') + '"/>' : esc(x.remarks || '')) + '</td></tr>';
     }).join('') + '</table></div>' + (ed ? '<div class="ap-actions"><button class="ap-btn green" onclick="pcRSave()">💾 Save marks</button><button class="ap-btn gray" onclick="pcRAll(\'ADJUST\')">Mark all shown with no mark → ADJUST</button></div>' : '')
-    : '<div class="ap-empty">' + (document.getElementById('pcRShow').value === 'var' ? 'No variance — the count matches the system.' : 'No rows.') + '</div>';
+    : '<div class="ap-empty">' + (document.getElementById('pcRShow').value === 'var' ? (PC.recon.some(function(x){ return pcLocName(x.location) === PC.rLoc && x.counted; }) ? 'No variance — the count matches the system.' : 'This location is not counted yet. (Show "Not counted" to see its items.)') : 'No rows.') + '</div>';
 }
 function pcRAll(a){ document.querySelectorAll('#pcRTbl .pcRMark').forEach(function(s){ if (!s.value) s.value = a; }); }
 function pcRSave(){
@@ -2641,13 +2659,13 @@ function pcRSave(){
   if (!rows.length){ pcMsg('ok', 'Nothing changed.'); return; }
   pcDo('rpci_recon_save', { p_period: PC.per.id, p_rows: rows }, function(d){ return d.rows + ' mark(s) saved.'; }, function(){ return pcRecon(); });
 }
-function pcRExcel(){
+function pcRExcel(one){
   var aoa = [['Location','Code','Description','Unit','Expiry','Advance','System (period start)','System now','Pre-count','Count','Variance','Value','Mark','Remarks']];
-  pcRRows().forEach(function(x){ var v = x.counted ? Number(x.variance) : null;
+  pcRRows(!one).forEach(function(x){ var v = x.counted ? Number(x.variance) : null;
     aoa.push([pcLocName(x.location), x.item_code, x.description || '', x.uom || '', x.expiry_date || '', x.is_advance ? '✓' : '', Number(x.snapshot_qty), Number(x.system_qty),
               x.precount == null ? '' : Number(x.precount), x.counted ? Number(x.count_qty) : 'not counted', v == null ? '' : v, v == null ? '' : Math.round(v * Number(x.unit_cost || 0) * 100) / 100, x.action || '', x.remarks || '']); });
-  var ws = xlsMdy(XLSX.utils.aoa_to_sheet(aoa)), wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Reconcile');
-  XLSX.writeFile(wb, 'RPCI Reconcile ' + PC.per.unit + ' ' + PC.per.as_of + '.xlsx');
+  var ws = xlsMdy(XLSX.utils.aoa_to_sheet(aoa)), wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Physical Count Monitoring');
+  XLSX.writeFile(wb, 'Physical Count Monitoring ' + PC.per.unit + ' ' + (one ? PC.rLoc + ' ' : '') + PC.per.as_of + '.xlsx');
 }
 
 // ── 5 Accounting ───────────────────────────────────────────────────────────────────
