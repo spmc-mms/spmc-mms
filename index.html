@@ -1835,7 +1835,7 @@ function showPage(p){
 // ── PHYSICAL COUNT (RPCI) — update 97 ─────────────────────────────────────────
 var PC = { init: false, periods: [], per: null, tab: null, sheet: null, counts: null, cart: [], recon: null, sig: {}, acc: null, rep: null };
 var PC_ALL_TABS = [['pre', '1 Pre-count Sheet'], ['sheet', '2 Encode Pre-count'], ['prerecon', '3 Pre-count vs System'], ['count', '4 Count'], ['recon', '5 Physical Count Monitoring'],
-                   ['acctg', '6 Accounting'], ['rpci', '7 RPCI'], ['post', '8 Post / Beg. Balance']];
+                   ['acctg', '6 Accounting'], ['rpci', '7 RPCI Working Paper'], ['post', '8 Post / Beg. Balance']];
 function pcSemName(p){ return p.title || ((p.semester == 1 ? '1st' : '2nd') + ' Semester ' + (p.year || String(p.as_of).slice(0, 4))); }
 var PC_MARKS = ['OK', 'NEEDS RIS', 'NEEDS PO', 'ADJUST'];
 var PC_SIG_KEYS = [['rpci_entity', 'Entity name'], ['rpci_inv_type', 'Type of inventory item'],
@@ -2602,146 +2602,204 @@ function pcTaAssign(){
   pcDo('rpci_assign_code', { p_ids: ids, p_code: code }, function(d){ return d.rows + ' row(s) now ' + esc(code) + '.'; }, async function(){ await pcLoadCounts(true); pcCList(); pcToAddPanel(); });
 }
 
-// ── 4 Reconcile ──────────────────────────────────────────────────────────────────
-// ── 5 Physical Count Monitoring: SUMMARY / PER LOCATION (update 106) · Reconcile marks (MMS only) ──
+// ── 5 Physical Count Monitoring: SUMMARY (all rows, like the Excel) / PER LOCATION · Deliveries & Issuance during count (update 107) ──
 var PC_MCOLS = ['CATEGORY','ITEM CODE','ITEM DESCRIPTION','UNIT','DELIVERIES DURING COUNT','ISSUANCE DURING COUNT','COUNT','TOTAL','LOCATION','EXPIRY DATE'];
 function pcMonSwitch(){
-  var v = PC.mview || 'sum', b = function(k, t, col){ return '<button class="pc-big ' + (v === k ? col : '') + '" style="' + (v === k ? '' : 'background:#eef2f7;color:#3b4a5e;box-shadow:none') + '" onclick="PC.mview=\'' + k + '\';pcRecon()">' + t + '</button>'; };
-  var p = PC.per, last = [p.day4, p.day3, p.day2, p.day1].find(Boolean);
+  var v = PC.mview || 'sum', b = function(k, t, col){ return '<button class="pc-big ' + (v === k ? col : '') + '" style="' + (v === k ? '' : 'background:#eef2f7;color:#3b4a5e;box-shadow:none') + '" onclick="PC.mview=\'' + k + '\';PC.dview=\'form\';pcRecon()">' + t + '</button>'; };
   return '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">' + b('sum', '📊 Summary', 'blue') + b('loc', '📍 Per Location', 'blue') +
-    (ME.role === 'Accounting' ? '' : b('rec', '⚖ Reconcile / Marks (MMS)', 'purple')) +
-    '<span class="ap-note" style="margin-left:auto">' + (p.day1 ? 'During count: <b>' + esc(toMDY(p.day1)) + (last && last !== p.day1 ? ' – ' + esc(toMDY(last)) : '') + '</b>' : '⚠ Set Count Day 1 in ✎ Period to show the deliveries / issuance during the count') + '</span></div>';
+    (ME.role === 'Accounting' ? '' : b('dc', '🚚 Deliveries / Issuance during count', 'purple')) +
+    '<span class="ap-note" style="margin-left:auto">TOTAL = COUNT + ISSUANCE + DELIVERIES during the count</span></div>';
 }
 async function pcRecon(){
-  if ((PC.mview || 'sum') === 'rec' && ME.role !== 'Accounting') return pcReconMarks();
-  try { var r = await sb.rpc('rpci_monitor', { p_period: PC.per.id }); if (r.error) throw r.error; PC.mon = (r.data || []).map(function(x){ x.total = Number(x.count_qty) + Number(x.issuance) + Number(x.deliveries); return x; }); }
-  catch(e){ pcMsg('err', '❌ ' + esc(errText(e)) + (/rpci_monitor/.test(errText(e)) ? ' — run update 106 in Supabase.' : '')); return; }
-  return (PC.mview || 'sum') === 'loc' ? pcMonLoc() : pcMonSum();
+  var v = PC.mview || 'sum';
+  if (v === 'dc' && ME.role !== 'Accounting') return pcDcTab();
+  pcFlat(false);
+  try { var r = await sb.rpc('rpci_monitor', { p_period: PC.per.id }); if (r.error) throw r.error;
+        PC.mon = (r.data || []).map(function(x){ x.total = Number(x.count_qty) + Number(x.issuance) + Number(x.deliveries); return x; });
+        PC.mon.sort(function(a, b){ return String(a.category || '').localeCompare(String(b.category || '')) || String(a.description || '').localeCompare(String(b.description || '')) ||
+          String(a.item_code).localeCompare(String(b.item_code)) || pcLocName(a.location).localeCompare(pcLocName(b.location)) || String(a.expiry_date || '9').localeCompare(String(b.expiry_date || '9')) || (a.is_advance ? 1 : 0) - (b.is_advance ? 1 : 0); }); }
+  catch(e){ pcMsg('err', '❌ ' + esc(errText(e)) + (/rpci_monitor|is_advance/.test(errText(e)) ? ' — run update 107 in Supabase.' : '')); return; }
+  return v === 'loc' ? pcMonLoc() : pcMonSum();
 }
-function pcMonSumRows(){
-  var by = {}, order = [];
-  PC.mon.forEach(function(x){ var o = by[x.item_code];
-    if (!o){ o = by[x.item_code] = { category: x.category, item_code: x.item_code, description: x.description, uom: x.uom, deliveries: 0, issuance: 0, count_qty: 0, total: 0, locs: [], exps: [] }; order.push(o); }
-    o.deliveries += Number(x.deliveries); o.issuance += Number(x.issuance); o.count_qty += Number(x.count_qty); o.total += x.total;
-    var L = pcLocName(x.location); if (o.locs.indexOf(L) === -1) o.locs.push(L);
-    var e = x.expiry_date ? toMDY(x.expiry_date) : 'No expiry'; if (o.exps.indexOf(e) === -1) o.exps.push(e); });
-  order.sort(function(a, b){ return String(a.category || '').localeCompare(String(b.category || '')) || String(a.description || '').localeCompare(String(b.description || '')); });
-  return order;
-}
-function pcMonTable(rows, sum){
+function pcMExp(r){ return (r.expiry_date ? toMDY(r.expiry_date) : 'No expiry') + (r.is_advance ? ' (ADVANCE)' : ''); }
+function pcMonTable(rows){
   var T = function(k){ return rows.reduce(function(a, r){ return a + Number(r[k] || 0); }, 0); };
   return rows.length ? '<div class="ap-scroll" style="max-height:620px"><table class="ap-tbl"><tr>' + PC_MCOLS.map(function(c, i){ return '<th' + (i >= 4 && i <= 7 ? ' style="text-align:right"' : '') + '>' + c + '</th>'; }).join('') + '</tr>' +
     rows.map(function(r){ return '<tr><td>' + esc(r.category || '') + '</td><td>' + esc(r.item_code) + '</td><td>' + esc(r.description || '') + '</td><td>' + esc(r.uom || '') + '</td>' +
-      '<td style="text-align:right">' + (Number(r.deliveries) ? pcN(r.deliveries) : '0') + '</td><td style="text-align:right">' + (Number(r.issuance) ? pcN(r.issuance) : '0') + '</td>' +
+      '<td style="text-align:right">' + pcN(r.deliveries) + '</td><td style="text-align:right">' + pcN(r.issuance) + '</td>' +
       '<td style="text-align:right">' + pcN(r.count_qty) + '</td><td style="text-align:right;font-weight:700;background:#f4f8fc">' + pcN(r.total) + '</td>' +
-      '<td>' + (sum ? r.locs.map(esc).join('<br>') : esc(pcLocName(r.location))) + '</td><td>' + (sum ? r.exps.map(esc).join('<br>') : esc(r.expiry_date ? toMDY(r.expiry_date) : 'No expiry')) + '</td></tr>'; }).join('') +
-    '<tr style="font-weight:800;background:#eef2f7"><td colspan="4" style="text-align:right">TOTAL (' + rows.length + ' item' + (rows.length === 1 ? '' : 's') + ')</td><td style="text-align:right">' + pcN(T('deliveries')) + '</td><td style="text-align:right">' + pcN(T('issuance')) + '</td><td style="text-align:right">' + pcN(T('count_qty')) + '</td><td style="text-align:right">' + pcN(T('total')) + '</td><td colspan="2"></td></tr>' +
+      '<td>' + esc(pcLocName(r.location)) + '</td><td>' + esc(r.expiry_date ? toMDY(r.expiry_date) : 'No expiry') + (r.is_advance ? ' <span class="ap-tag warn">ADVANCE</span>' : '') + '</td></tr>'; }).join('') +
+    '<tr style="font-weight:800;background:#eef2f7"><td colspan="4" style="text-align:right">TOTAL (' + rows.length + ' row' + (rows.length === 1 ? '' : 's') + ')</td><td style="text-align:right">' + pcN(T('deliveries')) + '</td><td style="text-align:right">' + pcN(T('issuance')) + '</td><td style="text-align:right">' + pcN(T('count_qty')) + '</td><td style="text-align:right">' + pcN(T('total')) + '</td><td colspan="2"></td></tr>' +
     '</table></div>' : '<div class="ap-empty">Nothing counted yet.</div>';
 }
-function pcMonFilter(rows){ var q = ((document.getElementById('pcMQ') || {}).value || '').trim().toLowerCase(); return rows.filter(function(r){ return !q || [r.item_code, r.description, r.category].join(' ').toLowerCase().indexOf(q) !== -1; }); }
+function pcMonFilter(rows){ var q = ((document.getElementById('pcMQ') || {}).value || '').trim().toLowerCase(); return rows.filter(function(r){ return !q || [r.item_code, r.description, r.category, pcLocName(r.location)].join(' ').toLowerCase().indexOf(q) !== -1; }); }
+function pcMonLocs(){ var locs = []; PC.mon.forEach(function(x){ var L = pcLocName(x.location); if (locs.indexOf(L) === -1) locs.push(L); }); return locs.sort(); }
 function pcMonSum(){
-  var rows = pcMonSumRows(), locs = []; PC.mon.forEach(function(x){ var L = pcLocName(x.location); if (locs.indexOf(L) === -1) locs.push(L); });
+  var locs = pcMonLocs(), items = {}; PC.mon.forEach(function(x){ items[x.item_code] = 1; });
   document.getElementById('pcBody').innerHTML = pcMonSwitch() +
-    '<div class="rp-filters" style="align-items:flex-end"><div class="ap-f" style="min-width:260px"><label>Search</label><input type="text" id="pcMQ" placeholder="code / description / category" oninput="document.getElementById(\'pcMOut\').innerHTML=pcMonTable(pcMonFilter(pcMonSumRows()),true)"/></div>' +
-    '<span class="ap-tag" style="margin-bottom:10px">' + rows.length + ' item(s)</span><span class="ap-tag" style="margin-bottom:10px">' + locs.length + ' location(s)</span>' +
+    '<div class="rp-filters" style="align-items:flex-end"><div class="ap-f" style="min-width:260px"><label>Search</label><input type="text" id="pcMQ" placeholder="code / description / category / location" oninput="document.getElementById(\'pcMOut\').innerHTML=pcMonTable(pcMonFilter(PC.mon))"/></div>' +
+    '<span class="ap-tag" style="margin-bottom:10px">' + PC.mon.length + ' row(s)</span><span class="ap-tag" style="margin-bottom:10px">' + Object.keys(items).length + ' item(s)</span><span class="ap-tag" style="margin-bottom:10px">' + locs.length + ' location(s)</span>' +
     '<span style="flex:1"></span><button class="pc-big purple" onclick="pcMonExcel(true)">⬇ Excel — Summary</button></div>' +
-    '<div class="ap-hint">SUMMARY — one row per item, all locations together. TOTAL = COUNT + ISSUANCE + DELIVERIES during the count.</div>' +
-    '<div id="pcMOut">' + pcMonTable(rows, true) + '</div>';
+    '<div class="ap-hint">SUMMARY — all counted rows of all locations (an item in 2 locations / 2 expiries shows 2 rows).</div>' +
+    '<div id="pcMOut">' + pcMonTable(PC.mon) + '</div>';
 }
 function pcMonLoc(){
-  var locs = [], info = {};
-  PC.mon.forEach(function(x){ var L = pcLocName(x.location); if (locs.indexOf(L) === -1){ locs.push(L); info[L] = { items: [], cnt: 0 }; }
-    if (info[L].items.indexOf(x.item_code) === -1) info[L].items.push(x.item_code); info[L].cnt += Number(x.count_qty); });
-  locs.sort();
+  var locs = pcMonLocs(), info = {};
+  locs.forEach(function(L){ info[L] = { items: {}, n: 0 }; });
+  PC.mon.forEach(function(x){ var o = info[pcLocName(x.location)]; o.items[x.item_code] = 1; o.n++; });
   if (!PC.mLoc || locs.indexOf(PC.mLoc) === -1) PC.mLoc = locs[0] || '';
-  var rows = PC.mon.filter(function(x){ return pcLocName(x.location) === PC.mLoc; });
-  var label = function(L){ return L + '  —  ' + info[L].items.length + ' item(s) · count ' + pcN(info[L].cnt); };
+  var label = function(L){ return L + '  —  ' + Object.keys(info[L].items).length + ' item(s)'; };
   document.getElementById('pcBody').innerHTML = pcMonSwitch() +
     (locs.length ? pcLocBar('pcMLocSel', locs, PC.mLoc, label, 'pcMPick', '<button class="pc-big purple" onclick="pcMonExcel(false)">⬇ Excel — ' + esc(PC.mLoc) + '</button>') : '') +
     '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px"><span class="ap-note" style="align-self:center">Items per location:</span>' +
-      locs.map(function(L){ return '<span class="ap-tag' + (L === PC.mLoc ? ' ok' : '') + '" style="cursor:pointer" data-l="' + esc(L) + '" onclick="pcMPick(this.dataset.l)">' + esc(L) + ' · ' + info[L].items.length + '</span>'; }).join('') + '</div>' +
+      locs.map(function(L){ return '<span class="ap-tag' + (L === PC.mLoc ? ' ok' : '') + '" style="cursor:pointer" data-l="' + esc(L) + '" onclick="pcMPick(this.dataset.l)">' + esc(L) + ' · ' + Object.keys(info[L].items).length + '</span>'; }).join('') + '</div>' +
     '<div class="rp-filters" style="align-items:flex-end"><div class="ap-f" style="min-width:260px"><label>Search in ' + esc(PC.mLoc) + '</label><input type="text" id="pcMQ" placeholder="code / description / category" oninput="pcMLocTable()"/></div></div>' +
-    '<div id="pcMOut"></div>' +
-    '<div style="margin-top:18px;padding-top:12px;border-top:1px dashed #d0d7e2;display:flex;gap:8px;flex-wrap:wrap"><span class="ap-note" style="align-self:center">All locations:</span>' +
-      '<button class="ap-btn sm gray" onclick="pcMonExcel(false, true)">⬇ Excel (all locations, per location)</button></div>';
+    '<div id="pcMOut"></div>';
   pcMLocTable();
 }
-function pcMLocTable(){ document.getElementById('pcMOut').innerHTML = pcMonTable(pcMonFilter(PC.mon.filter(function(x){ return pcLocName(x.location) === PC.mLoc; })), false); }
+function pcMLocTable(){ document.getElementById('pcMOut').innerHTML = pcMonTable(pcMonFilter(PC.mon.filter(function(x){ return pcLocName(x.location) === PC.mLoc; }))); }
 function pcMPick(L){ if (!L) return; PC.mLoc = L; pcMonLoc(); }
-function pcMonExcel(sum, all){
-  var aoa = [PC_MCOLS], rows;
-  if (sum) pcMonSumRows().forEach(function(r){ aoa.push([r.category || '', r.item_code, r.description || '', r.uom || '', r.deliveries, r.issuance, r.count_qty, r.total, r.locs.join(', '), r.exps.join(', ')]); });
-  else PC.mon.filter(function(x){ return all || pcLocName(x.location) === PC.mLoc; }).forEach(function(x){
-    aoa.push([x.category || '', x.item_code, x.description || '', x.uom || '', Number(x.deliveries), Number(x.issuance), Number(x.count_qty), x.total, pcLocName(x.location), x.expiry_date ? toMDY(x.expiry_date) : 'No expiry']); });
-  var ws = XLSX.utils.aoa_to_sheet(aoa), wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, sum ? 'Summary' : 'Per Location');
-  XLSX.writeFile(wb, 'Physical Count Monitoring ' + (sum ? 'Summary ' : all ? 'Per Location ' : PC.mLoc + ' ') + PC.per.unit + ' ' + pcSemName(PC.per) + '.xlsx');
-}
-async function pcReconMarks(){
-  try { var r = await sb.rpc('rpci_recon_rows', { p_period: PC.per.id }); if (r.error) throw r.error; PC.recon = r.data || []; }
-  catch(e){ pcMsg('err', '❌ ' + esc(errText(e))); return; }
-  var locs = []; PC.recon.forEach(function(x){ var l = pcLocName(x.location); if (locs.indexOf(l) === -1) locs.push(l); }); locs.sort();
-  var info = {};
-  locs.forEach(function(L){ var rs = PC.recon.filter(function(x){ return pcLocName(x.location) === L; });
-    info[L] = { counted: rs.some(function(x){ return x.counted; }), nv: rs.filter(function(x){ return x.counted && Number(x.variance) !== 0; }).length,
-                unm: rs.filter(function(x){ return x.counted && Number(x.variance) !== 0 && ['ADJUST','OK'].indexOf(x.action || '') === -1; }).length }; });
-  if (!PC.rLoc || locs.indexOf(PC.rLoc) === -1) PC.rLoc = locs.find(function(L){ return info[L].nv; }) || locs[0] || '';
-  var tv = locs.reduce(function(a, L){ return a + info[L].nv; }, 0), tu = locs.reduce(function(a, L){ return a + info[L].unm; }, 0), nc = locs.filter(function(L){ return !info[L].counted; }).length;
-  var label = function(L){ var x = info[L]; return L + '  —  ' + (!x.counted ? 'not counted yet' : x.nv ? x.nv + ' variance(s)' + (x.unm ? ' · ' + x.unm + ' not marked' : ' · all marked') : 'no variance'); };
-  var acc = ME.role === 'Accounting';
-  var h = pcLocBar('pcRLocSel', locs, PC.rLoc, label, 'pcRPick', '<button class="pc-big purple" onclick="pcRExcel(true)">⬇ Excel — ' + esc(PC.rLoc) + '</button>') +
-    '<div class="ap-hint">' + (acc ? 'The physical count vs the system, per location.' : 'Count vs the system now (a RIS or PO made after the count changes the system, so the variance goes down). Mark each variance: <b>NEEDS RIS</b> / <b>NEEDS PO</b> (make it, then it is fixed) or <b>ADJUST</b> (posted in step 8). Not-counted locations are not changed.') +
-      ' <span class="ap-tag">' + tv + ' variance(s) in all</span>' + (acc ? '' : ' <span class="ap-tag ' + (tu ? 'warn' : 'ok') + '">' + tu + ' not ready to post</span>') + (nc ? ' <span class="ap-tag warn">' + nc + ' location(s) not counted</span>' : '') + '</div>' +
-    '<div class="rp-filters"><div class="ap-f"><label>Show</label><select id="pcRShow" onchange="pcRTable()"><option value="var">Variances only</option><option value="all">All rows</option><option value="nc">Not counted</option></select></div>' +
-    '<div class="ap-f" style="min-width:220px"><label>Search</label><input type="text" id="pcRQ" oninput="pcRTable()" placeholder="code / description"/></div></div><div id="pcROut"></div>' +
-    '<div style="margin-top:18px;padding-top:12px;border-top:1px dashed #d0d7e2;display:flex;gap:8px;flex-wrap:wrap"><span class="ap-note" style="align-self:center">All locations:</span>' +
-      '<button class="ap-btn sm gray" onclick="pcRExcel(false)">⬇ Excel (all locations)</button></div>';
-  document.getElementById('pcBody').innerHTML = pcMonSwitch() + h; pcRTable();
-}
-function pcRPick(L){ if (!L) return; PC.rLoc = L; pcReconMarks(); }
-function pcRRows(all){
-  var s = document.getElementById('pcRShow').value, q = document.getElementById('pcRQ').value.trim().toLowerCase();
-  return PC.recon.filter(function(x){
-    return (all || pcLocName(x.location) === PC.rLoc) &&
-      (all || s === 'all' || (s === 'var' && x.counted && Number(x.variance) !== 0) || (s === 'nc' && !x.counted)) &&
-      (all || !q || [x.item_code, x.description, x.remarks].join(' ').toLowerCase().indexOf(q) !== -1);
-  });
-}
-function pcRTable(){
-  var rows = pcRRows(), ed = pcOpen() && pcIsMgr();
-  document.getElementById('pcROut').innerHTML = rows.length ? '<div class="ap-scroll" style="max-height:600px"><table class="ap-tbl" id="pcRTbl"><tr><th>Location</th><th>Code</th><th>Description</th><th>Unit</th><th>Expiry</th><th>Adv.</th><th style="text-align:right">System (period start)</th><th style="text-align:right">System now</th><th style="text-align:right">Pre-count</th><th style="text-align:right">Count</th><th style="text-align:right">Variance</th><th style="text-align:right">Value</th><th>Mark</th><th>Remarks</th></tr>' +
-    rows.map(function(x){
-      var v = Number(x.variance), i = PC.recon.indexOf(x);
-      return '<tr><td>' + esc(pcLocName(x.location)) + '</td><td>' + esc(x.item_code) + '</td><td>' + esc(x.description || '') + '</td><td>' + esc(x.uom || '') + '</td><td>' + esc(x.expiry_date ? toMDY(x.expiry_date) : '') + '</td><td>' + (x.is_advance ? '✓' : '') + '</td>' +
-        '<td style="text-align:right">' + pcN(x.snapshot_qty) + '</td><td style="text-align:right">' + pcN(x.system_qty) + '</td><td style="text-align:right">' + pcN(x.precount) + '</td>' +
-        '<td style="text-align:right">' + (x.counted ? pcN(x.count_qty) : '<span class="ap-tag warn">not counted</span>') + '</td>' +
-        '<td style="text-align:right" class="' + (v < 0 ? 'rp-out' : v > 0 ? 'rp-in' : '') + '">' + (x.counted && v ? pcN(v) : '') + '</td>' +
-        '<td style="text-align:right">' + (x.counted && v ? pcP(v * Number(x.unit_cost || 0)) : '') + '</td>' +
-        '<td>' + (ed ? '<select data-i="' + i + '" class="pcRMark"><option value=""></option>' + apOpt(PC_MARKS, x.action || '') + '</select>' : esc(x.action || '')) + '</td>' +
-        '<td>' + (ed ? '<input type="text" data-i="' + i + '" class="pcRRem" value="' + esc(x.remarks || '') + '"/>' : esc(x.remarks || '')) + '</td></tr>';
-    }).join('') + '</table></div>' + (ed ? '<div class="ap-actions"><button class="ap-btn green" onclick="pcRSave()">💾 Save marks</button><button class="ap-btn gray" onclick="pcRAll(\'ADJUST\')">Mark all shown with no mark → ADJUST</button></div>' : '')
-    : '<div class="ap-empty">' + (document.getElementById('pcRShow').value === 'var' ? (PC.recon.some(function(x){ return pcLocName(x.location) === PC.rLoc && x.counted; }) ? 'No variance — the count matches the system.' : 'This location is not counted yet. (Show "Not counted" to see its items.)') : 'No rows.') + '</div>';
-}
-function pcRAll(a){ document.querySelectorAll('#pcRTbl .pcRMark').forEach(function(s){ if (!s.value) s.value = a; }); }
-function pcRSave(){
-  var rows = [];
-  document.querySelectorAll('#pcRTbl .pcRMark').forEach(function(s){
-    var x = PC.recon[+s.dataset.i], rem = document.querySelector('#pcRTbl .pcRRem[data-i="' + s.dataset.i + '"]');
-    if ((s.value || '') !== (x.action || '') || (rem.value.trim() !== (x.remarks || '')))
-      rows.push({ location: x.location || '', item_code: x.item_code, expiry_date: x.expiry_date || '', is_advance: !!x.is_advance, action: s.value, remarks: rem.value });
-  });
-  if (!rows.length){ pcMsg('ok', 'Nothing changed.'); return; }
-  pcDo('rpci_recon_save', { p_period: PC.per.id, p_rows: rows }, function(d){ return d.rows + ' mark(s) saved.'; }, function(){ return pcRecon(); });
-}
-function pcRExcel(one){
-  var aoa = [['Location','Code','Description','Unit','Expiry','Advance','System (period start)','System now','Pre-count','Count','Variance','Value','Mark','Remarks']];
-  pcRRows(!one).forEach(function(x){ var v = x.counted ? Number(x.variance) : null;
-    aoa.push([pcLocName(x.location), x.item_code, x.description || '', x.uom || '', x.expiry_date || '', x.is_advance ? '✓' : '', Number(x.snapshot_qty), Number(x.system_qty),
-              x.precount == null ? '' : Number(x.precount), x.counted ? Number(x.count_qty) : 'not counted', v == null ? '' : v, v == null ? '' : Math.round(v * Number(x.unit_cost || 0) * 100) / 100, x.action || '', x.remarks || '']); });
-  var ws = xlsMdy(XLSX.utils.aoa_to_sheet(aoa)), wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Physical Count Monitoring');
-  XLSX.writeFile(wb, 'Physical Count Monitoring ' + PC.per.unit + ' ' + (one ? PC.rLoc + ' ' : '') + PC.per.as_of + '.xlsx');
+function pcMonExcel(sum){
+  var aoa = [PC_MCOLS];
+  PC.mon.filter(function(x){ return sum || pcLocName(x.location) === PC.mLoc; }).forEach(function(x){
+    aoa.push([x.category || '', x.item_code, x.description || '', x.uom || '', Number(x.deliveries), Number(x.issuance), Number(x.count_qty), x.total, pcLocName(x.location), pcMExp(x)]); });
+  var ws = XLSX.utils.aoa_to_sheet(aoa), wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, sum ? 'Summary' : String(PC.mLoc).slice(0, 31).replace(/[\\\/?*\[\]:]/g, ' '));
+  XLSX.writeFile(wb, 'Physical Count Monitoring ' + (sum ? 'Summary ' : PC.mLoc + ' ') + PC.per.unit + ' ' + pcSemName(PC.per) + '.xlsx');
 }
 
-// ── 5 Accounting ───────────────────────────────────────────────────────────────────
+// ── Deliveries / Issuance during count: encode (cart of up to 10) · today's rows · history ──
+async function pcLoadDc(){
+  PC.dc = await fetchAll(function(){ return sb.from('rpci_dc_entries').select('*').eq('period_id', PC.per.id).order('id', { ascending: false }); });
+  return PC.dc;
+}
+async function pcDcTab(){
+  try { await pcLoadDc(); await pcLoadLocs(); } catch(e){ pcMsg('err', '❌ ' + esc(errText(e)) + (/rpci_dc_entries/.test(errText(e)) ? ' — run update 107 in Supabase.' : '')); return; }
+  var ro = !pcOpen() || !pcCanEnc(), hist = PC.dview === 'history', k = PC.dKind || 'DELIVERY';
+  var locs = (PC.locs || []).map(function(l){ return l.location; }).filter(Boolean), items = (AP_LISTS ? AP_LISTS.items : []);
+  var dl = '<datalist id="pcDItemList">' + items.map(pcItemOpt).join('') + '</datalist>' + apDl('pcDLocList', locs);
+  var h = pcMonSwitch() + dl;
+  if (hist || ro){
+    h += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><div class="ap-h" style="margin:0">📜 Deliveries / Issuance during count — all encoders</div><span style="flex:1"></span>' +
+      (ro ? '' : '<button class="pc-big purple" onclick="PC.dview=\'form\';PC.deditId=null;pcDcTab()">📝 Back to Encode Form</button>') + '</div>' +
+      (ro ? '<div class="ap-note" style="margin-bottom:6px">' + (pcOpen() ? 'View only.' : 'This count is posted.') + '</div>' : '') +
+      '<div class="rp-filters"><div class="ap-f" style="min-width:200px"><label>Location</label><select id="pcDFLoc" onchange="pcDList()"><option value="">All locations</option></select></div>' +
+      '<div class="ap-f"><label>Kind</label><select id="pcDFKind" onchange="pcDList()"><option value="">Deliveries and Issuance</option><option value="DELIVERY">Deliveries</option><option value="ISSUANCE">Issuance</option></select></div>' +
+      '<div class="ap-f" style="min-width:220px"><label>Search</label><input type="text" id="pcDFQ" oninput="pcDList()" placeholder="code / description / encoder"/></div></div><div id="pcDList"></div>';
+    document.getElementById('pcBody').innerHTML = h; pcFlat(false); pcDList(); return;
+  }
+  var kb = function(kk, t, col){ return '<button class="pc-big ' + (k === kk ? col : '') + '" style="' + (k === kk ? '' : 'background:#eef2f7;color:#3b4a5e;box-shadow:none') + '" onclick="PC.dKind=\'' + kk + '\';pcDcKind()">' + t + '</button>'; };
+  h += pcStepsHtml('Pick Delivery or Issuance and the location', 'Add the items to the cart (up to 10)', 'Submit the cart') +
+    '<div class="pc-card"><h2>🚚 Delivery or Issuance during the count <span class="r"><button class="pc-big purple" onclick="PC.dview=\'history\';PC.deditId=null;pcDcTab()">📜 History</button></span></h2>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px" id="pcDKindBox">' + kb('DELIVERY', '🚚 DELIVERY during count', 'green') + kb('ISSUANCE', '📤 ISSUANCE during count', 'red') + '</div>' +
+      '<div class="pc-grid" style="grid-template-columns:minmax(220px,360px) 1fr"><div class="ap-f"><label>Location <span style="color:#c0392b">*</span></label><input type="text" id="pcDLoc" list="pcDLocList" placeholder="Type to search location…" value="' + esc(PC.dLoc || '') + '" onchange="PC.dLoc=this.value.trim().toUpperCase()"/></div>' +
+      '<div class="ap-note" style="padding-bottom:12px">Encode the items delivered to / issued from this location while the count was going on. They show in the Summary and Per Location (same location / item / expiry).</div></div></div>' +
+    '<div class="pc-card"><h2>Add Item to Cart</h2>' +
+      '<div class="pc-grid" style="grid-template-columns:minmax(260px,2.2fr) minmax(150px,1fr) minmax(110px,.7fr) minmax(150px,1.2fr)">' +
+      '<div class="ap-f"><label>Item — search code or description <span style="color:#c0392b">*</span></label><input type="text" id="pcDCode" list="pcDItemList" oninput="pcDShowDesc()" placeholder="Type code or description…"/></div>' +
+      '<div class="ap-f"><label>Expiry date <span style="color:#c0392b">*</span></label><input type="date" id="pcDExp"/></div>' +
+      '<div class="ap-f"><label>Qty <span style="color:#c0392b">*</span></label><input type="number" id="pcDQty" min="0" step="any" placeholder="0" onkeydown="if(event.key===\'Enter\')pcDAdd()"/></div>' +
+      '<div class="ap-f"><label>Remarks (DR / RIS no.)</label><input type="text" id="pcDRem" placeholder="optional" onkeydown="if(event.key===\'Enter\')pcDAdd()"/></div></div>' +
+      '<div class="ap-ro" id="pcDDesc" style="margin:6px 0 0;min-height:1em"></div>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:center">' +
+        '<label class="pc-toggle"><input type="checkbox" id="pcDNoExp" onchange="var e=document.getElementById(\'pcDExp\');e.disabled=this.checked;if(this.checked)e.value=\'\'"/> No expiry</label>' +
+        '<label class="pc-toggle"><input type="checkbox" id="pcDAdv"/> Advance stock</label><span style="flex:1"></span>' +
+        '<button class="pc-big blue" onclick="pcDAdd()">+ Add to Cart</button><button class="pc-big red" onclick="pcDClear()">Clear</button></div></div>' +
+    '<div class="pc-card"><h2>🛒 Cart Items <span class="n" id="pcDCartN">(0 items)</span></h2><div id="pcDCart"></div></div>' +
+    '<div class="pc-card" id="pcDMine"></div>';
+  document.getElementById('pcBody').innerHTML = h; pcFlat(true); pcDCart(); pcDMine();
+}
+function pcDcKind(){ var k = PC.dKind || 'DELIVERY';
+  document.querySelectorAll('#pcDKindBox button').forEach(function(b, i){ var on = (i === 0) === (k === 'DELIVERY'); b.className = 'pc-big ' + (on ? (i === 0 ? 'green' : 'red') : ''); b.style.cssText = on ? '' : 'background:#eef2f7;color:#3b4a5e;box-shadow:none'; }); }
+function pcDKindTag(k){ return k === 'DELIVERY' ? '<span class="ap-tag ok">🚚 DELIVERY</span>' : '<span class="ap-tag warn">📤 ISSUANCE</span>'; }
+function pcDShowDesc(){ var c = document.getElementById('pcDCode').value, it = pcDesc(c); document.getElementById('pcDDesc').textContent = c.trim() ? (it ? it.description + ' · ' + (it.unit || '') : 'not in the item list') : ''; }
+function pcDClear(){
+  ['pcDCode','pcDQty','pcDRem','pcDExp'].forEach(function(id){ var e = document.getElementById(id); if (e){ e.value = ''; e.disabled = false; } });
+  ['pcDNoExp','pcDAdv'].forEach(function(id){ var e = document.getElementById(id); if (e) e.checked = false; });
+  document.getElementById('pcDDesc').textContent = ''; document.getElementById('pcDCode').focus();
+}
+function pcDAdd(){
+  PC.dcart = PC.dcart || [];
+  if (PC.dcart.length >= 10){ pcMsg('err', 'Up to 10 items per submit — Submit these first.'); return; }
+  var loc = document.getElementById('pcDLoc').value.trim().toUpperCase(), it = pcDesc(document.getElementById('pcDCode').value);
+  var ne = document.getElementById('pcDNoExp').checked, exp = ne ? '' : document.getElementById('pcDExp').value, qty = document.getElementById('pcDQty').value;
+  var inCount = (PC.locs || []).some(function(l){ return l.location === loc; });
+  var err = !loc ? 'Pick the location.' : !inCount ? 'Location "' + loc + '" is not in this count — add it in tab 1 (+ Add location).' :
+    !it ? 'Pick the item from the list (search by code or description).' : (!ne && !exp) ? 'Type the expiry date (or tick "No expiry").' :
+    (qty === '' || !(Number(qty) > 0)) ? 'Type the quantity (more than 0).' : '';
+  if (err){ pcMsg('err', err); return; }
+  pcMsg(''); PC.dLoc = loc;
+  PC.dcart.push({ kind: PC.dKind || 'DELIVERY', location: loc, item_code: it.item_code, description: it.description, unit: it.unit, expiry_date: exp, no_expiry: ne,
+                  is_advance: document.getElementById('pcDAdv').checked, qty: qty, remarks: document.getElementById('pcDRem').value.trim() });
+  ['pcDCode','pcDQty','pcDRem','pcDExp'].forEach(function(id){ document.getElementById(id).value = ''; });
+  document.getElementById('pcDAdv').checked = false; document.getElementById('pcDDesc').textContent = '';
+  pcDCart(); document.getElementById('pcDCode').focus();
+}
+function pcDCart(){
+  var el = document.getElementById('pcDCart'); if (!el) return; var c = PC.dcart || [];
+  document.getElementById('pcDCartN').textContent = '(' + c.length + ' item' + (c.length === 1 ? '' : 's') + ' · up to 10)';
+  el.innerHTML = (c.length ? '<div class="ap-scroll"><table class="ap-tbl"><tr><th>#</th><th>Kind</th><th>Location</th><th>Code</th><th>Description</th><th>Unit</th><th>Expiry</th><th style="text-align:right">Qty</th><th>Remarks</th><th></th></tr>' +
+    c.map(function(r, i){ return '<tr><td>' + (i + 1) + '</td><td>' + pcDKindTag(r.kind) + '</td><td>' + esc(r.location) + '</td><td>' + esc(r.item_code) + '</td><td>' + esc(r.description) + '</td><td>' + esc(r.unit || '') + '</td>' +
+      '<td>' + (r.no_expiry ? 'No expiry' : esc(toMDY(r.expiry_date))) + (r.is_advance ? ' <span class="ap-tag warn">ADVANCE</span>' : '') + '</td><td style="text-align:right"><b>' + pcN(r.qty) + '</b></td><td>' + esc(r.remarks) + '</td>' +
+      '<td><button class="ap-btn sm red" onclick="PC.dcart.splice(' + i + ',1);pcDCart()">✕</button></td></tr>'; }).join('') + '</table></div>'
+    : '<div class="pc-cart-empty">No items added yet. Use the form above to add items.</div>') +
+    '<hr style="border:none;border-top:1px solid #eef2f7;margin:14px 0"/><div style="display:flex;justify-content:flex-end"><button class="pc-big green" onclick="pcDSubmit()"' + (c.length ? '' : ' disabled') + '>✅ Submit' + (c.length ? ' (' + c.length + ')' : '') + '</button></div>';
+}
+function pcDSubmit(){
+  var c = PC.dcart || []; if (!c.length) return;
+  pcDo('rpci_dc_add', { p_period: PC.per.id, p_rows: c.map(function(r){ return { kind: r.kind, location: r.location, item_code: r.item_code, expiry_date: r.expiry_date, no_expiry: r.no_expiry, is_advance: r.is_advance, qty: r.qty, remarks: r.remarks }; }) },
+    function(d){ return d.rows + ' row(s) saved — they show in the Summary / Per Location.'; },
+    async function(){ PC.dcart = []; pcDCart(); await pcLoadDc(); pcDMine(); });
+}
+var PC_DHEAD = function(withBy){ return '<tr><th>Kind</th><th>Location</th><th>Code</th><th>Description</th><th>Unit</th><th>Expiry</th><th style="text-align:right">Qty</th><th>Remarks</th>' + (withBy ? '<th>By</th><th>When</th>' : '') + '<th></th></tr>'; };
+function pcDRowHtml(r, withBy){
+  var it = pcDesc(r.item_code) || {};
+  if (PC.deditId === r.id){
+    return '<tr style="background:#fff8e6"><td><select id="pcDE_kind"><option value="DELIVERY"' + (r.kind === 'DELIVERY' ? ' selected' : '') + '>DELIVERY</option><option value="ISSUANCE"' + (r.kind === 'ISSUANCE' ? ' selected' : '') + '>ISSUANCE</option></select></td>' +
+      '<td><input type="text" id="pcDE_loc" list="pcDLocList" value="' + esc(r.location) + '" style="min-width:120px"/></td>' +
+      '<td colspan="2"><input type="text" id="pcDE_code" list="pcDItemList" value="' + esc(pcItemTxt(r.item_code)) + '" style="min-width:260px"/></td><td>' + esc(it.unit || '') + '</td>' +
+      '<td style="white-space:nowrap"><input type="date" id="pcDE_exp" value="' + esc(r.expiry_date || '') + '"' + (r.no_expiry ? ' disabled' : '') + ' style="max-width:150px"/> ' +
+        '<label style="font-size:.75rem"><input type="checkbox" id="pcDE_noexp"' + (r.no_expiry ? ' checked' : '') + ' onchange="var e=document.getElementById(\'pcDE_exp\');e.disabled=this.checked;if(this.checked)e.value=\'\'"/> No expiry</label> ' +
+        '<label style="font-size:.75rem"><input type="checkbox" id="pcDE_adv"' + (r.is_advance ? ' checked' : '') + '/> Advance</label></td>' +
+      '<td><input type="number" id="pcDE_qty" min="0" step="any" value="' + esc(r.qty) + '" style="width:90px"/></td>' +
+      '<td><input type="text" id="pcDE_rem" value="' + esc(r.remarks || '') + '"/></td>' + (withBy ? '<td class="ap-ro">' + esc(r.encoded_by || '') + '</td><td class="ap-ro">' + esc(toMDYTime(r.created_at)) + '</td>' : '') +
+      '<td style="white-space:nowrap"><button class="ap-btn sm green" onclick="pcDEditSave(' + r.id + ')">💾</button> <button class="ap-btn sm gray" onclick="PC.deditId=null;pcDLists()">✕</button></td></tr>';
+  }
+  return '<tr><td>' + pcDKindTag(r.kind) + '</td><td>' + esc(r.location) + '</td><td>' + esc(r.item_code) + '</td><td>' + esc(it.description || '') + '</td><td>' + esc(it.unit || '') + '</td>' +
+    '<td>' + (r.no_expiry ? 'No expiry' : esc(toMDY(r.expiry_date))) + (r.is_advance ? ' <span class="ap-tag warn">ADVANCE</span>' : '') + '</td>' +
+    '<td style="text-align:right">' + pcN(r.qty) + '</td><td>' + esc(r.remarks || '') + '</td>' + (withBy ? '<td class="ap-ro">' + esc(r.encoded_by || '') + '</td><td class="ap-ro">' + esc(toMDYTime(r.created_at)) + '</td>' : '') +
+    '<td style="white-space:nowrap">' + (pcPCanEdit(r) ? '<button class="ap-btn sm" title="Edit" onclick="PC.deditId=' + r.id + ';pcDLists()">✎</button> <button class="ap-btn sm red" title="Delete" onclick="pcDDel(' + r.id + ')">🗑</button>' : '') + '</td></tr>';
+}
+function pcDLists(){ pcDMine(); pcDList(); }
+function pcDMine(){
+  var el = document.getElementById('pcDMine'); if (!el) return;
+  var mine = (PC.dc || []).filter(function(r){ return r.encoded_by === ME.username && pcDay_(r.created_at) === TODAY_STR; });
+  el.innerHTML = '<h2>🕘 Your entries today <span class="n">(' + mine.length + ' row(s))</span></h2>' + (mine.length ?
+    '<div class="ap-hint">✎ to change a row, 🗑 to delete it. Older entries → 📜 History.</div><div class="ap-scroll"><table class="ap-tbl">' + PC_DHEAD(false) + mine.map(function(r){ return pcDRowHtml(r, false); }).join('') + '</table></div>'
+    : '<div class="pc-cart-empty">Nothing submitted by you today yet. Older entries → 📜 History.</div>');
+}
+function pcDList(){
+  if (!document.getElementById('pcDList')) return;
+  var rows = PC.dc || [], sel = document.getElementById('pcDFLoc'), fl = sel.value, fk = document.getElementById('pcDFKind').value, q = document.getElementById('pcDFQ').value.trim().toLowerCase();
+  var locs = []; rows.forEach(function(r){ if (locs.indexOf(r.location) === -1) locs.push(r.location); }); locs.sort();
+  sel.innerHTML = '<option value="">All locations (' + locs.length + ')</option>' + apOpt(locs, fl);
+  var f = rows.filter(function(r){ var it = pcDesc(r.item_code); return (!fl || r.location === fl) && (!fk || r.kind === fk) && (!q || [r.item_code, it && it.description, r.remarks, r.encoded_by].join(' ').toLowerCase().indexOf(q) !== -1); });
+  var S = function(k){ return f.filter(function(r){ return r.kind === k; }).reduce(function(a, r){ return a + Number(r.qty); }, 0); };
+  document.getElementById('pcDList').innerHTML = f.length ? '<div style="margin:0 0 8px"><span class="ap-tag">' + f.length + ' row(s)</span> <span class="ap-tag ok">Deliveries ' + pcN(S('DELIVERY')) + '</span> <span class="ap-tag warn">Issuance ' + pcN(S('ISSUANCE')) + '</span></div>' +
+    '<div class="ap-scroll" style="max-height:600px"><table class="ap-tbl">' + PC_DHEAD(true) + f.map(function(r){ return pcDRowHtml(r, true); }).join('') + '</table></div>'
+    : '<div class="ap-empty">Nothing encoded yet.</div>';
+}
+function pcDEditSave(id){
+  var g = function(i){ return document.getElementById(i); };
+  var p = { kind: g('pcDE_kind').value, location: g('pcDE_loc').value, item_code: pcCode(g('pcDE_code').value), no_expiry: g('pcDE_noexp').checked, expiry_date: g('pcDE_noexp').checked ? '' : g('pcDE_exp').value,
+            is_advance: g('pcDE_adv').checked, qty: g('pcDE_qty').value, remarks: g('pcDE_rem').value };
+  pcDo('rpci_dc_edit', { p_id: id, p: p }, function(){ return 'Row changed.'; }, async function(){ PC.deditId = null; await pcLoadDc(); pcDLists(); });
+}
+function pcDDel(id){
+  if (!confirm('Delete this row?')) return;
+  pcDo('rpci_dc_delete', { p_id: id }, function(){ return 'Row deleted.'; }, async function(){ await pcLoadDc(); pcDLists(); });
+}
+
+// ── 6 Accounting: upload the accounting file (CSV / Excel) · unit cost = TOTAL COST ÷ QTY (average) ──
 function pcFundSel(id, fn){ return '<div class="ap-f" style="min-width:240px"><label>Fund</label><select id="' + id + '" onchange="' + fn + '()">' + apOpt(PO_FUNDS, PC.fund || PO_FUNDS[0]) + '</select></div>'; }
 async function pcAcctg(){
   var up = pcOpen() && ['Admin','Approver','Encoder'].indexOf(ME.role) !== -1;
@@ -2749,14 +2807,61 @@ async function pcAcctg(){
     '<div class="ap-f"><label>Show</label><select id="pcAShow" onchange="pcATable()"><option value="diff">Differences only</option><option value="all">All items</option></select></div>' +
     '<div class="ap-f" style="min-width:200px"><label>Search</label><input type="text" id="pcAQ" oninput="pcATable()"/></div>' +
     '<button class="ap-btn gray" onclick="pcAExcel()">⬇ Excel</button></div>' +
-    '<div class="ap-hint">Count per fund = the count of each location / item / expiry shared by the funds of its batches (no system stock → Regular). Not-counted locations use the system qty.' +
-      (ME.role === 'Accounting' ? ' Write your remarks in the last column — it saves when you leave the box.' : '') + '</div>' +
-    (up ? '<details class="rp-cols" id="pcAUp"><summary>⬆ Upload the Accounting records of this fund (MMS)</summary><div style="padding:6px 12px 12px">' +
-      '<div class="ap-hint" style="margin:0 0 6px">Copy from Excel and paste here — columns in this order: <b>Item Code | Description | Unit | Qty | Unit Cost | Amount</b> (a header row is skipped). Uploading again replaces this fund\'s rows.</div>' +
-      '<textarea id="pcAPaste" style="width:100%;height:140px;font-family:monospace;font-size:.78rem;border:1.5px solid #d0d7e2;border-radius:7px;padding:8px"></textarea>' +
-      '<div class="ap-actions" style="margin-top:8px"><button class="ap-btn" onclick="pcAUpload()">⬆ Upload</button><span class="ap-note" id="pcAUpNote"></span></div></div></details>' : '') +
+    (up ? '<div class="pc-card"><h2>⬆ Upload the Accounting file of this fund <span class="n">(CSV or Excel)</span></h2>' +
+      '<div class="ap-hint" style="margin:0 0 8px">The file needs the columns <b>Item Code</b>, <b>Description</b>, <b>Unit</b>, <b>Qty</b> and <b>Total Cost</b> (the header names are found by themselves). ' +
+        'The Unit Cost in the file is <b>ignored</b> — the unit cost used is <b>TOTAL COST ÷ QTY</b> (average, computed without rounding; shown with 2 decimals). Uploading again replaces this fund\'s rows.</div>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><input type="file" id="pcAFile" accept=".csv,.xlsx,.xls" onchange="pcAReadFile(this)"/>' +
+        '<span style="flex:1"></span><button class="pc-big green" id="pcAUpBtn" disabled onclick="pcAUpload()">⬆ Upload</button></div>' +
+      '<div id="pcAUpNote" style="margin-top:8px"></div></div>' : '') +
     '<div id="pcAOut"></div>';
-  document.getElementById('pcBody').innerHTML = h; pcALoad();
+  document.getElementById('pcBody').innerHTML = h; PC.aFile = null; pcALoad();
+}
+function pcNum(v){ if (typeof v === 'number') return v; var s = String(v == null ? '' : v).replace(/[,₱\s]/g, ''); if (/^\(.*\)$/.test(s)) s = '-' + s.slice(1, -1); return s === '' || isNaN(Number(s)) ? null : Number(s); }
+function pcAReadFile(inp){
+  var f = inp.files && inp.files[0], note = document.getElementById('pcAUpNote'), btn = document.getElementById('pcAUpBtn');
+  PC.aFile = null; btn.disabled = true; note.innerHTML = ''; if (!f) return;
+  var rd = new FileReader();
+  rd.onload = function(ev){
+    try {
+      var wb = XLSX.read(new Uint8Array(ev.target.result), { type: 'array' }), ws = wb.Sheets[wb.SheetNames[0]];
+      var aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
+      var m = pcAMap(aoa);
+      if (!m){ note.innerHTML = '<div class="ap-msg err" style="display:block">❌ The header row was not found — the file needs the columns Item Code, Description, Unit, Qty and Total Cost.</div>'; return; }
+      var rows = [];
+      aoa.slice(m.hr + 1).forEach(function(r){
+        var code = String(r[m.code] == null ? '' : r[m.code]).trim(), desc = m.desc == null ? '' : String(r[m.desc] || '').trim();
+        var q = pcNum(r[m.qty]), a = pcNum(r[m.amt]);
+        if (!code && !desc) return;
+        if (/^(grand\s*)?total/i.test(code) || /^(grand\s*)?total/i.test(desc)) return;
+        if (q == null) return;
+        rows.push({ item_code: code, description: desc, uom: m.unit == null ? '' : String(r[m.unit] || '').trim(), qty: String(q), amount: String(a == null ? 0 : a) });
+      });
+      if (!rows.length){ note.innerHTML = '<div class="ap-msg err" style="display:block">❌ No item rows found under the header.</div>'; return; }
+      var known = {}; ((AP_LISTS && AP_LISTS.items) || []).forEach(function(i){ known[String(i.item_code).toUpperCase()] = 1; });
+      var notIn = rows.filter(function(r){ return !known[r.item_code.toUpperCase()]; }).length;
+      var ta = rows.reduce(function(s, r){ return s + Number(r.amount); }, 0), H = aoa[m.hr];
+      PC.aFile = rows; btn.disabled = false;
+      note.innerHTML = '<div class="ap-msg ok" style="display:block">📄 <b>' + esc(f.name) + '</b> — ' + rows.length + ' row(s), total cost ₱' + pcP(ta) + (notIn ? ' · <b>' + notIn + '</b> item code(s) not in MMS (→ "Accounting only" tab)' : '') +
+        '<div class="ap-note" style="margin-top:4px">Columns used: Item Code = “' + esc(H[m.code]) + '”' + (m.desc != null ? ', Description = “' + esc(H[m.desc]) + '”' : '') + (m.unit != null ? ', Unit = “' + esc(H[m.unit]) + '”' : '') +
+        ', Qty = “' + esc(H[m.qty]) + '”, Total Cost = “' + esc(H[m.amt]) + '”. Click ⬆ Upload.</div></div>';
+    } catch(e){ note.innerHTML = '<div class="ap-msg err" style="display:block">❌ Cannot read the file: ' + esc(e.message || e) + '</div>'; }
+  };
+  rd.readAsArrayBuffer(f);
+}
+// find the header row and its columns (unit cost is skipped on purpose)
+function pcAMap(aoa){
+  var n = function(s){ return String(s == null ? '' : s).toLowerCase().replace(/[^a-z]/g, ''); };
+  for (var hr = 0; hr < Math.min(aoa.length, 25); hr++){
+    var H = (aoa[hr] || []).map(n), f = function(re, not){ for (var i = 0; i < H.length; i++){ if (re.test(H[i]) && !(not && not.test(H[i]))) return i; } return null; };
+    var m = { hr: hr,
+      code: f(/^(itemcode|code|stockno|stocknumber|stockcode|itemno|propertyno)$/) != null ? f(/^(itemcode|code|stockno|stocknumber|stockcode|itemno|propertyno)$/) : f(/code|stockn/),
+      desc: f(/desc|article|particular|itemname/),
+      unit: f(/^(unit|uom|unitofmeasure|unitofmeasurement|units)$/),
+      qty: f(/^(qty|quantity|totalqty|totalquantity|balanceqty|qtyonhand|onhand|balance)$/) != null ? f(/^(qty|quantity|totalqty|totalquantity|balanceqty|qtyonhand|onhand|balance)$/) : f(/qty|quantity/, /cost|amount|value/),
+      amt: f(/^(totalcost|totalamount|totalvalue|amount|total|value)$/) != null ? f(/^(totalcost|totalamount|totalvalue|amount|total|value)$/) : f(/total|amount/, /qty|quantity/) };
+    if (m.code != null && m.qty != null && m.amt != null && m.amt !== m.qty) return m;
+  }
+  return null;
 }
 async function pcALoad(){
   PC.fund = document.getElementById('pcAFund').value;
@@ -2765,24 +2870,40 @@ async function pcALoad(){
   catch(e){ pcMsg('err', '❌ ' + esc(errText(e))); return; }
   pcATable();
 }
+function pcAInMms(x){ return x.in_mms !== false && x.item_code.charAt(0) !== '?'; }
 function pcARows(){
-  var s = document.getElementById('pcAShow').value, q = document.getElementById('pcAQ').value.trim().toLowerCase();
-  return (PC.acc || []).filter(function(x){ return (s === 'all' || Math.abs(Number(x.diff_qty)) > 0.00001 || Math.abs(Number(x.diff_amount)) >= 0.01) &&
+  var s = document.getElementById('pcAShow').value, q = document.getElementById('pcAQ').value.trim().toLowerCase(), only = PC.aview === 'acc';
+  return (PC.acc || []).filter(function(x){ return pcAInMms(x) !== only && (only || s === 'all' || Math.abs(Number(x.diff_qty)) > 0.00001 || Math.abs(Number(x.diff_amount)) >= 0.01) &&
     (!q || [x.item_code, x.description, x.remarks].join(' ').toLowerCase().indexOf(q) !== -1); });
 }
 function pcATable(){
-  var rows = pcARows(), canNote = ['Accounting','Approver','Admin'].indexOf(ME.role) !== -1;
-  var T = function(k){ return (PC.acc || []).reduce(function(a, x){ return a + Number(x[k] || 0); }, 0); };
-  document.getElementById('pcAOut').innerHTML = '<div style="margin:0 0 10px;display:flex;gap:6px;flex-wrap:wrap"><span class="ap-tag">Count ₱' + pcP(T('count_amount')) + '</span><span class="ap-tag">Accounting ₱' + pcP(T('acctg_amount')) + '</span><span class="ap-tag ' + (Math.abs(T('diff_amount')) < 0.01 ? 'ok' : 'warn') + '">Difference ₱' + pcP(T('diff_amount')) + '</span><span class="ap-tag">' + (PC.acc || []).filter(function(x){ return x.in_acctg; }).length + ' accounting row(s)</span></div>' +
-    (rows.length ? '<div class="ap-scroll" style="max-height:600px"><table class="ap-tbl"><tr><th>Code</th><th>Description</th><th>Unit</th><th style="text-align:right">Unit value</th><th style="text-align:right">System</th><th style="text-align:right">Count</th><th style="text-align:right">Count amount</th><th style="text-align:right">Accounting qty</th><th style="text-align:right">Accounting amount</th><th style="text-align:right">Diff qty</th><th style="text-align:right">Diff amount</th><th style="min-width:220px">Accounting remarks</th></tr>' +
-      rows.map(function(x){ var d = Number(x.diff_qty), i = PC.acc.indexOf(x);
-        return '<tr><td>' + esc(x.item_code.charAt(0) === '?' ? '—' : x.item_code) + (!x.in_system ? ' <span class="ap-tag warn">not in count</span>' : '') + (!x.in_acctg ? ' <span class="ap-tag warn">not in books</span>' : '') + '</td>' +
-          '<td>' + esc(x.description || '') + '</td><td>' + esc(x.uom || '') + '</td><td style="text-align:right">' + pcP(x.unit_cost) + '</td>' +
-          '<td style="text-align:right">' + pcN(x.system_qty) + '</td><td style="text-align:right">' + pcN(x.count_qty) + '</td><td style="text-align:right">' + pcP(x.count_amount) + '</td>' +
-          '<td style="text-align:right">' + pcN(x.acctg_qty) + '</td><td style="text-align:right">' + pcP(x.acctg_amount) + '</td>' +
-          '<td style="text-align:right" class="' + (d < 0 ? 'rp-out' : d > 0 ? 'rp-in' : '') + '">' + (d ? pcN(d) : '') + '</td><td style="text-align:right">' + (Math.abs(Number(x.diff_amount)) >= 0.01 ? pcP(x.diff_amount) : '') + '</td>' +
-          '<td>' + (canNote ? '<input type="text" value="' + esc(x.remarks || '') + '" onchange="pcANote(' + i + ',this.value)"/>' : esc(x.remarks || '')) + (x.remarks_by ? '<div class="ap-ro">' + esc(x.remarks_by) + '</div>' : '') + '</td></tr>';
-      }).join('') + '</table></div>' : '<div class="ap-empty">' + ((PC.acc || []).some(function(x){ return x.in_acctg; }) ? 'No difference.' : 'No accounting records uploaded for this fund yet.') + '</div>');
+  var only = PC.aview === 'acc', canNote = ['Accounting','Approver','Admin'].indexOf(ME.role) !== -1, rows = pcARows();
+  var mm = (PC.acc || []).filter(pcAInMms), ao = (PC.acc || []).filter(function(x){ return !pcAInMms(x); });
+  var T = function(a, k){ return a.reduce(function(s, x){ return s + Number(x[k] || 0); }, 0); };
+  var tb = function(k, t, n, col){ var on = (PC.aview || 'mms') === k; return '<button class="pc-big ' + (on ? col : '') + '" style="' + (on ? '' : 'background:#eef2f7;color:#3b4a5e;box-shadow:none') + '" onclick="PC.aview=\'' + k + '\';pcATable()">' + t + ' (' + n + ')</button>'; };
+  var note = function(x, i){ return '<td>' + (canNote ? '<input type="text" value="' + esc(x.remarks || '') + '" onchange="pcANote(' + i + ',this.value)"/>' : esc(x.remarks || '')) + (x.remarks_by ? '<div class="ap-ro">' + esc(x.remarks_by) + '</div>' : '') + '</td>'; };
+  var h = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px">' + tb('mms', '✅ Matched with MMS', mm.length, 'blue') + tb('acc', '📒 Accounting only — not in MMS', ao.length, 'purple') + '</div>';
+  if (!only){
+    h += '<div style="margin:0 0 10px;display:flex;gap:6px;flex-wrap:wrap"><span class="ap-tag">Count ₱' + pcP(T(mm, 'count_amount')) + '</span><span class="ap-tag">Accounting ₱' + pcP(T(mm, 'acctg_amount')) + '</span><span class="ap-tag ' + (Math.abs(T(mm, 'diff_amount')) < 0.01 ? 'ok' : 'warn') + '">Difference ₱' + pcP(T(mm, 'diff_amount')) + '</span></div>' +
+      '<div class="ap-hint">Unit value = the accounting average cost (TOTAL COST ÷ QTY); items not in the accounting file use the MMS cost. Count per fund = the count of each location / item / expiry shared by the funds of its batches.</div>' +
+      (rows.length ? '<div class="ap-scroll" style="max-height:600px"><table class="ap-tbl"><tr><th>Code</th><th>Description</th><th>Unit</th><th style="text-align:right">Unit value (avg)</th><th style="text-align:right">System</th><th style="text-align:right">Count</th><th style="text-align:right">Count amount</th><th style="text-align:right">Accounting qty</th><th style="text-align:right">Accounting amount</th><th style="text-align:right">Diff qty</th><th style="text-align:right">Diff amount</th><th style="min-width:220px">Accounting remarks</th></tr>' +
+        rows.map(function(x){ var d = Number(x.diff_qty), i = PC.acc.indexOf(x);
+          return '<tr><td>' + esc(x.item_code) + (!x.in_system ? ' <span class="ap-tag warn">not in count</span>' : '') + (!x.in_acctg ? ' <span class="ap-tag warn">not in books</span>' : '') + '</td>' +
+            '<td>' + esc(x.description || '') + '</td><td>' + esc(x.uom || '') + '</td><td style="text-align:right" title="' + esc(String(x.unit_cost)) + '">' + pcP(x.unit_cost) + '</td>' +
+            '<td style="text-align:right">' + pcN(x.system_qty) + '</td><td style="text-align:right">' + pcN(x.count_qty) + '</td><td style="text-align:right">' + pcP(x.count_amount) + '</td>' +
+            '<td style="text-align:right">' + pcN(x.acctg_qty) + '</td><td style="text-align:right">' + pcP(x.acctg_amount) + '</td>' +
+            '<td style="text-align:right" class="' + (d < 0 ? 'rp-out' : d > 0 ? 'rp-in' : '') + '">' + (d ? pcN(d) : '') + '</td><td style="text-align:right">' + (Math.abs(Number(x.diff_amount)) >= 0.01 ? pcP(x.diff_amount) : '') + '</td>' + note(x, i) + '</tr>';
+        }).join('') + '</table></div>' : '<div class="ap-empty">' + (mm.some(function(x){ return x.in_acctg; }) ? 'No difference.' : 'No accounting records uploaded for this fund yet.') + '</div>');
+  } else {
+    h += '<div style="margin:0 0 10px;display:flex;gap:6px;flex-wrap:wrap"><span class="ap-tag">' + ao.length + ' item(s)</span><span class="ap-tag">Total ₱' + pcP(T(ao, 'acctg_amount')) + '</span></div>' +
+      '<div class="ap-hint">Items in the accounting file whose code is <b>not in MMS</b> — for Accounting to reconcile. They are listed in the RPCI (Working Paper / Generate RPCI) only; they do <b>not</b> change the MMS stock.</div>' +
+      (rows.length ? '<div class="ap-scroll" style="max-height:600px"><table class="ap-tbl"><tr><th>Code</th><th>Description</th><th>Unit</th><th style="text-align:right">Qty</th><th style="text-align:right">Total cost</th><th style="text-align:right">Average cost</th><th style="min-width:220px">Accounting remarks</th></tr>' +
+        rows.map(function(x){ var i = PC.acc.indexOf(x);
+          return '<tr><td>' + esc(x.item_code.charAt(0) === '?' ? '—' : x.item_code) + '</td><td>' + esc(x.description || '') + '</td><td>' + esc(x.uom || '') + '</td><td style="text-align:right">' + pcN(x.acctg_qty) + '</td>' +
+            '<td style="text-align:right">' + pcP(x.acctg_amount) + '</td><td style="text-align:right" title="' + esc(String(x.acctg_cost)) + '">' + pcP(x.acctg_cost) + '</td>' + note(x, i) + '</tr>'; }).join('') + '</table></div>'
+        : '<div class="ap-empty">None — every item code in the accounting file is in MMS.</div>');
+  }
+  document.getElementById('pcAOut').innerHTML = h;
 }
 async function pcANote(i, v){
   var x = PC.acc[i];
@@ -2790,27 +2911,20 @@ async function pcANote(i, v){
   catch(e){ pcMsg('err', '❌ ' + esc(errText(e))); }
 }
 function pcAUpload(){
-  var lines = document.getElementById('pcAPaste').value.split(/\r?\n/).filter(function(l){ return l.trim(); });
-  var rows = [];
-  lines.forEach(function(l){
-    var c = l.split('\t'); if (c.length < 4) c = l.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/);
-    c = c.map(function(s){ return String(s || '').replace(/^"|"$/g, '').trim(); });
-    var qty = c[3] ? c[3].replace(/[,₱\s]/g, '') : '';
-    if (!c[0] && !c[1]) return;
-    if (qty === '' || isNaN(Number(qty))) return;                   // header / total line
-    rows.push({ item_code: c[0], description: c[1], uom: c[2], qty: qty, unit_cost: (c[4] || '').replace(/[,₱\s]/g, ''), amount: (c[5] || '').replace(/[,₱\s]/g, '') });
-  });
-  if (!rows.length){ pcMsg('err', 'No rows found — paste the columns Item Code | Description | Unit | Qty | Unit Cost | Amount.'); return; }
+  var rows = PC.aFile || []; if (!rows.length){ pcMsg('err', 'Choose the CSV / Excel file first.'); return; }
   var f = document.getElementById('pcAFund').value;
   if (!confirm('Upload ' + rows.length + ' row(s) as the Accounting records of ' + f + '? This replaces the rows uploaded before for this fund.')) return;
   pcDo('rpci_acctg_upload', { p_period: PC.per.id, p_fund: f, p_rows: rows }, function(d){ return d.rows + ' accounting row(s) uploaded for ' + esc(f) + '.'; },
-    function(){ document.getElementById('pcAPaste').value = ''; return pcALoad(); });
+    function(){ PC.aFile = null; document.getElementById('pcAFile').value = ''; document.getElementById('pcAUpNote').innerHTML = ''; document.getElementById('pcAUpBtn').disabled = true; return pcALoad(); });
 }
 function pcAExcel(){
-  var aoa = [['Code','Description','Unit','Unit value','System','Count','Count amount','Accounting qty','Accounting amount','Diff qty','Diff amount','Accounting remarks']];
-  pcARows().forEach(function(x){ aoa.push([x.item_code, x.description || '', x.uom || '', Number(x.unit_cost), Number(x.system_qty), Number(x.count_qty), Number(x.count_amount), Number(x.acctg_qty), Number(x.acctg_amount), Number(x.diff_qty), Number(x.diff_amount), x.remarks || '']); });
-  var ws = XLSX.utils.aoa_to_sheet(aoa), wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Accounting');
-  XLSX.writeFile(wb, 'RPCI Accounting ' + PC.per.unit + ' ' + PC.fund + '.xlsx');
+  var only = PC.aview === 'acc', aoa;
+  if (only){ aoa = [['Code','Description','Unit','Qty','Total cost','Average cost','Accounting remarks']];
+    pcARows().forEach(function(x){ aoa.push([x.item_code.charAt(0) === '?' ? '' : x.item_code, x.description || '', x.uom || '', Number(x.acctg_qty), Number(x.acctg_amount), Number(x.acctg_cost), x.remarks || '']); }); }
+  else { aoa = [['Code','Description','Unit','Unit value (avg)','System','Count','Count amount','Accounting qty','Accounting amount','Diff qty','Diff amount','Accounting remarks']];
+    pcARows().forEach(function(x){ aoa.push([x.item_code, x.description || '', x.uom || '', Number(x.unit_cost), Number(x.system_qty), Number(x.count_qty), Number(x.count_amount), Number(x.acctg_qty), Number(x.acctg_amount), Number(x.diff_qty), Number(x.diff_amount), x.remarks || '']); }); }
+  var ws = XLSX.utils.aoa_to_sheet(aoa), wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, only ? 'Accounting only' : 'Accounting');
+  XLSX.writeFile(wb, 'RPCI Accounting ' + (only ? '(not in MMS) ' : '') + PC.per.unit + ' ' + PC.fund + '.xlsx');
 }
 
 // ── 6 RPCI ─────────────────────────────────────────────────────────────────────────
@@ -2820,7 +2934,7 @@ async function pcLoadSig(){
 }
 async function pcRpci(){
   try { await pcLoadSig(); } catch(e){ pcMsg('err', '❌ ' + esc(errText(e))); }
-  var h = '<div class="rp-filters">' + pcFundSel('pcPFund', 'pcPLoad') + '<button class="ap-btn" onclick="pcPrintRpci()">🖨 Print RPCI</button></div>' +
+  var h = '<div class="rp-filters">' + pcFundSel('pcPFund', 'pcPLoad') + '<span style="flex:1"></span><button class="pc-big purple" onclick="pcWpExcel()">⬇ Excel — Working Paper</button><button class="pc-big green" onclick="pcPrintRpci()">🧾 Generate RPCI</button></div>' +
     (pcIsMgr() ? '<details class="rp-cols"><summary>✎ RPCI signatories</summary><div style="padding:6px 12px 12px"><div class="ap-grid">' +
       PC_SIG_KEYS.map(function(k){ return apField(k[1], 'pcS_' + k[0], PC.sig[k[0]] || ''); }).join('') +
       '</div><button class="ap-btn green" onclick="pcSigSave()">💾 Save signatories</button></div></details>' : '') +
@@ -2837,14 +2951,25 @@ async function pcPLoad(){
   try { var r = await sb.rpc('rpci_report', { p_period: PC.per.id, p_fund: PC.fund }); if (r.error) throw r.error; PC.rep = r.data || []; }
   catch(e){ pcMsg('err', '❌ ' + esc(errText(e))); return; }
   var tv = PC.rep.reduce(function(a, x){ return a + Number(x.diff_value || 0); }, 0);
-  document.getElementById('pcPOut').innerHTML = (PC.per.status !== 'POSTED' ? '<div class="ap-hint">Not posted yet — Balance per Card is the system now; it stays fixed once posted (step 8).</div>' : '') +
-    '<div style="margin:0 0 10px"><span class="ap-tag">' + PC.rep.length + ' item(s)</span> <span class="ap-tag ' + (Math.abs(tv) < 0.01 ? 'ok' : 'warn') + '">Shortage/Overage ₱' + pcP(tv) + '</span></div>' +
-    (PC.rep.length ? '<div class="ap-scroll" style="max-height:600px"><table class="ap-tbl"><tr><th>Article</th><th>Description</th><th>Stock No.</th><th>Unit</th><th style="text-align:right">Unit value</th><th style="text-align:right">Balance per card</th><th style="text-align:right">On hand per count</th><th style="text-align:right">Short/Over qty</th><th style="text-align:right">Short/Over value</th><th>Remarks</th></tr>' +
-      PC.rep.map(function(x){ var d = Number(x.diff_qty);
-        return '<tr><td>' + esc(x.article || '') + '</td><td>' + esc(x.description || '') + '</td><td>' + esc(x.item_code) + '</td><td>' + esc(x.uom || '') + '</td><td style="text-align:right">' + pcP(x.unit_value) + '</td>' +
+  var mms = PC.rep.filter(function(x){ return !pcRepAcc(x); }), acc = PC.rep.filter(pcRepAcc);
+  var tbl = function(rows){ return '<div class="ap-scroll" style="max-height:600px"><table class="ap-tbl"><tr><th>Article</th><th>Description</th><th>Stock No.</th><th>Unit</th><th style="text-align:right">Unit value</th><th style="text-align:right">Balance per card</th><th style="text-align:right">On hand per count</th><th style="text-align:right">Short/Over qty</th><th style="text-align:right">Short/Over value</th><th>Remarks</th></tr>' +
+      rows.map(function(x){ var d = Number(x.diff_qty);
+        return '<tr><td>' + esc(x.article || '') + '</td><td>' + esc(x.description || '') + '</td><td>' + esc(x.item_code) + '</td><td>' + esc(x.uom || '') + '</td><td style="text-align:right" title="' + esc(String(x.unit_value)) + '">' + pcP(x.unit_value) + '</td>' +
           '<td style="text-align:right">' + pcN(x.card_qty) + '</td><td style="text-align:right">' + pcN(x.count_qty) + '</td><td style="text-align:right" class="' + (d < 0 ? 'rp-out' : d > 0 ? 'rp-in' : '') + '">' + (d ? pcN(d) : '') + '</td>' +
-          '<td style="text-align:right">' + (d ? pcP(x.diff_value) : '') + '</td><td>' + esc(x.remarks || '') + '</td></tr>'; }).join('') + '</table></div>'
-      : '<div class="ap-empty">No stock of this fund.</div>');
+          '<td style="text-align:right">' + (d ? pcP(x.diff_value) : '') + '</td><td>' + esc(x.remarks || '') + '</td></tr>'; }).join('') +
+      '<tr style="font-weight:800;background:#eef2f7"><td colspan="8" style="text-align:right">TOTAL</td><td style="text-align:right">' + pcP(rows.reduce(function(a, x){ return a + Number(x.diff_value || 0); }, 0)) + '</td><td></td></tr></table></div>'; };
+  document.getElementById('pcPOut').innerHTML = (PC.per.status !== 'POSTED' ? '<div class="ap-hint">Not posted yet — Balance per Card is the system now; it stays fixed once posted (step 8). Unit value = the accounting average cost (TOTAL COST ÷ QTY), else the MMS cost.</div>' : '') +
+    '<div style="margin:0 0 10px"><span class="ap-tag">' + PC.rep.length + ' item(s)</span> <span class="ap-tag ' + (Math.abs(tv) < 0.01 ? 'ok' : 'warn') + '">Shortage/Overage ₱' + pcP(tv) + '</span></div>' +
+    '<div class="ap-h">📋 RPCI Working Paper — MMS items (' + mms.length + ')</div>' + (mms.length ? tbl(mms) : '<div class="ap-empty">No stock of this fund.</div>') +
+    (acc.length ? '<div class="ap-h" style="margin-top:16px">📒 Per accounting records — not in MMS (' + acc.length + ')</div><div class="ap-hint">For the RPCI only — these do not change the MMS stock. Accounting reconciles them (6 Accounting → "Accounting only").</div>' + tbl(acc) : '');
+}
+function pcRepAcc(x){ return /NOT IN MMS/.test(x.remarks || '') && !x.article; }
+function pcWpExcel(){
+  if (!PC.rep) return;
+  var aoa = [['Article','Description','Stock No.','Unit','Unit value','Balance per card','On hand per count','Short/Over qty','Short/Over value','Remarks','Source']];
+  PC.rep.forEach(function(x){ aoa.push([x.article || '', x.description || '', x.item_code, x.uom || '', Number(x.unit_value), Number(x.card_qty), Number(x.count_qty), Number(x.diff_qty), Number(x.diff_value), x.remarks || '', pcRepAcc(x) ? 'ACCOUNTING ONLY' : 'MMS']); });
+  var ws = XLSX.utils.aoa_to_sheet(aoa), wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'RPCI Working Paper');
+  XLSX.writeFile(wb, 'RPCI Working Paper ' + PC.per.unit + ' ' + PC.fund + '.xlsx');
 }
 function pcPrintRpci(){
   if (!PC.rep){ return; }
@@ -2891,14 +3016,14 @@ async function pcPost(){
     var toAdd = counts.filter(function(c){ return !c.item_code; }).length;
     try { var ex = await sb.from('rpci_excluded').select('id').eq('period_id', p.id); PC.exCount = (ex.data || []).length; } catch(e){ PC.exCount = 0; }
     var vars = recon.filter(function(x){ return x.counted && Number(x.variance) !== 0; });
-    var notReady = vars.filter(function(x){ return ['ADJUST','OK'].indexOf(x.action || '') === -1; }).length;
+    var notReady = 0;   // update 107: the Reconcile marks are no longer needed
     var nc = []; recon.forEach(function(x){ if (!x.counted){ var l = pcLocName(x.location); if (nc.indexOf(l) === -1) nc.push(l); } });
     var ok = counts.length && !toAdd && !notReady;
     var li = function(good, t){ return '<li style="margin:5px 0">' + (good ? '✅ ' : '⛔ ') + t + '</li>'; };
     h = '<div class="ap-h">Before posting</div><ul style="list-style:none;padding:0;font-size:.86rem">' +
       li(counts.length > 0, counts.length + ' count row(s) encoded') +
       li(!toAdd, toAdd ? toAdd + ' "For add code" row(s) still need a code (step 4, TO ADD)' : 'every counted row has an item code') +
-      li(!notReady, notReady ? notReady + ' variance(s) not marked ADJUST yet, or still waiting for the RIS / PO (step 5)' : vars.length + ' variance(s) ready') +
+      '<li style="margin:5px 0">ℹ️ ' + vars.length + ' variance(s) — posted as adjustments</li>' +
       (nc.length ? '<li style="margin:5px 0">⚠️ Not counted (will not be changed): ' + esc(nc.join(', ')) + '</li>' : '') +
       (PC.exCount ? '<li style="margin:5px 0">⚠️ ' + PC.exCount + ' item(s) excluded from this count (to resolve by RIS / PO) — not changed by posting.</li>' : '') + '</ul>' +
       '<div class="ap-hint">Posting makes the stock of every counted location / item / expiry equal to the count, per fund: shortages are taken out of the batches (newest first), overages become new batches — all with reference <b>RPCI ' + esc(toMDY(p.as_of)) + '</b> on the stock card, dated ' + esc(toMDY(p.as_of < TODAY_STR ? p.as_of : TODAY_STR)) + '. The RPCI figures are kept as they were. This cannot be undone.</div>' +
