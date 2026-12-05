@@ -798,6 +798,8 @@ body .pt-gray{background:linear-gradient(135deg,#aab7b8,#717d7e) !important}
 /* tables */
 .ap-tbl th,#receiveMain .tbl th,.pt-table th,.tbl th{background:#f4f7fb !important;color:#4a5a6a !important;font-weight:700 !important}
 .ap-tbl tr:hover td,.tbl tr:hover td,.pt-table tr:hover td{background:#f9fbfe}
+/* the column headers stay on top while the table scrolls (all scrolling tables) */
+.ap-scroll th,.tbl-wrap th,.pt-scroll th,.enc-cart-wrap th,.mo-box th,div[style*="overflow:auto"] th,div[style*="overflow-y:auto"] th,div[style*="max-height"] th{position:sticky;top:0;z-index:3;box-shadow:inset 0 -2px 0 #d9e2ec}
 /* topbar title */
 .topbar h1{font-size:1.4rem !important}
 /* dashboard cards a bit livelier */
