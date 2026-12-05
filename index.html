@@ -798,6 +798,9 @@ body .pt-gray{background:linear-gradient(135deg,#aab7b8,#717d7e) !important}
 /* tables */
 .ap-tbl th,#receiveMain .tbl th,.pt-table th,.tbl th{background:#f4f7fb !important;color:#4a5a6a !important;font-weight:700 !important}
 .ap-tbl tr:hover td,.tbl tr:hover td,.pt-table tr:hover td{background:#f9fbfe}
+.pc-grid:has(.pc-noexp){padding-bottom:30px}.ap-f:has(>.pc-noexp){position:relative}
+.ap-f label.pc-noexp{position:absolute;top:100%;left:2px;display:inline-flex;align-items:center;gap:7px;margin:8px 0 0;text-transform:none;letter-spacing:0 !important;font-size:.86rem !important;font-weight:600 !important;color:#3b4a5e !important;cursor:pointer;width:max-content}
+.ap-f label.pc-noexp input{width:17px;height:17px;margin:0;cursor:pointer}
 /* the column headers stay on top while the table scrolls (all scrolling tables) */
 .ap-scroll th,.tbl-wrap th,.pt-scroll th,.enc-cart-wrap th,.mo-box th,div[style*="overflow:auto"] th,div[style*="overflow-y:auto"] th,div[style*="max-height"] th{position:sticky;top:0;z-index:3;box-shadow:inset 0 -2px 0 #d9e2ec}
 /* topbar title */
@@ -2231,12 +2234,11 @@ async function pcSheetTab(){
       '<div class="pc-card"><h2>Add Item to Cart</h2>' +
         '<div class="pc-grid" style="grid-template-columns:minmax(260px,2.2fr) minmax(150px,1fr) minmax(110px,.7fr) minmax(150px,1.2fr)">' +
         '<div class="ap-f"><label>Item — search code or description <span style="color:#c0392b">*</span></label><input type="text" id="pcPCode" list="pcPItemList" oninput="pcPShowDesc()" placeholder="Type code or description…"/></div>' +
-        '<div class="ap-f"><label>Expiry date <span style="color:#c0392b">*</span></label><input type="date" id="pcPExp"/></div>' +
+        '<div class="ap-f"><label>Expiry date <span style="color:#c0392b">*</span></label><input type="date" id="pcPExp"/><label class="pc-noexp"><input type="checkbox" id="pcPNoExp" onchange="var e=document.getElementById(\'pcPExp\');e.disabled=this.checked;if(this.checked)e.value=\'\'"/> No expiry</label></div>' +
         '<div class="ap-f"><label>Pre-count <span style="color:#c0392b">*</span></label><input type="number" id="pcPQty" min="0" step="any" placeholder="0" onkeydown="if(event.key===\'Enter\')pcPAdd()"/></div>' +
         '<div class="ap-f"><label>Remarks</label><input type="text" id="pcPRem" placeholder="optional" onkeydown="if(event.key===\'Enter\')pcPAdd()"/></div></div>' +
         '<div class="ap-ro" id="pcPDesc" style="margin:6px 0 0;min-height:1em"></div>' +
         '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:center">' +
-          '<label class="pc-toggle"><input type="checkbox" id="pcPNoExp" onchange="var e=document.getElementById(\'pcPExp\');e.disabled=this.checked;if(this.checked)e.value=\'\'"/> No expiry</label>' +
           '<label class="pc-toggle" title="The qty is Advance stock (its own row)"><input type="checkbox" id="pcPAdv"/> Advance stock</label>' +
           '<span style="flex:1"></span>' +
           '<button class="pc-big blue" onclick="pcPAdd()">+ Add to Cart</button><button class="pc-big red" onclick="pcPClear()">Clear</button></div></div>' +
@@ -2445,14 +2447,13 @@ async function pcCount(){
         '<div class="pc-grid" style="grid-template-columns:minmax(260px,2.2fr) minmax(150px,1fr) minmax(110px,.7fr) minmax(150px,1.2fr)">' +
         '<div class="ap-f" id="pcCCodeBox"><label>Item — search code or description' + req + '</label><input type="text" id="pcCCode" list="pcCItemList" oninput="pcCShowDesc()" placeholder="Type code or description…"/><datalist id="pcCItemList">' + items.map(pcItemOpt).join('') + '</datalist></div>' +
         '<div class="ap-f" id="pcCAddBox" style="display:none"><label>Description (for add code)' + req + '</label><input type="text" id="pcCAddD" placeholder="Type the description"/></div>' +
-        '<div class="ap-f"><label>Expiry date' + req + '</label><input type="date" id="pcCExp"/></div>' +
+        '<div class="ap-f"><label>Expiry date' + req + '</label><input type="date" id="pcCExp"/><label class="pc-noexp"><input type="checkbox" id="pcCNoExp" onchange="pcCToggle()"/> No expiry</label></div>' +
         '<div class="ap-f"><label>Count' + req + '</label><input type="number" id="pcCQty" min="0" step="any" placeholder="0" onkeydown="if(event.key===\'Enter\')pcCAdd()"/></div>' +
         '<div class="ap-f"><label>Remarks</label><input type="text" id="pcCRem" placeholder="optional" onkeydown="if(event.key===\'Enter\')pcCAdd()"/></div></div>' +
         '<div class="ap-ro" id="pcCDesc" style="margin:6px 0 0;min-height:1em"></div>' +
         '<div class="pc-grid" id="pcCAddUBox" style="display:none;grid-template-columns:minmax(120px,200px);margin-top:8px"><div class="ap-f"><label>Unit (for add code)' + req + '</label><input type="text" id="pcCAddU" placeholder="e.g. PCS"/></div></div>' +
         '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:center">' +
           '<label class="pc-toggle" title="The item has no code yet — the Approver gives it later"><input type="checkbox" id="pcCToAdd" onchange="pcCToggle()"/> For add code</label>' +
-          '<label class="pc-toggle"><input type="checkbox" id="pcCNoExp" onchange="pcCToggle()"/> No expiry</label>' +
           '<label class="pc-toggle" title="Tick when this qty is the Advance stock (its own row on the Count Sheet)"><input type="checkbox" id="pcCAdv"/> Advance stock</label>' +
           '<span style="flex:1"></span>' +
           '<button class="pc-big blue" onclick="pcCAdd()">+ Add to Cart</button><button class="pc-big red" onclick="pcCClear()">Clear</button></div></div>' +
@@ -2698,12 +2699,11 @@ async function pcDcTab(){
     '<div class="pc-card"><h2>Add Item to Cart</h2>' +
       '<div class="pc-grid" style="grid-template-columns:minmax(260px,2.2fr) minmax(150px,1fr) minmax(110px,.7fr) minmax(150px,1.2fr)">' +
       '<div class="ap-f"><label>Item — search code or description <span style="color:#c0392b">*</span></label><input type="text" id="pcDCode" list="pcDItemList" oninput="pcDShowDesc()" placeholder="Type code or description…"/></div>' +
-      '<div class="ap-f"><label>Expiry date <span style="color:#c0392b">*</span></label><input type="date" id="pcDExp"/></div>' +
+      '<div class="ap-f"><label>Expiry date <span style="color:#c0392b">*</span></label><input type="date" id="pcDExp"/><label class="pc-noexp"><input type="checkbox" id="pcDNoExp" onchange="var e=document.getElementById(\'pcDExp\');e.disabled=this.checked;if(this.checked)e.value=\'\'"/> No expiry</label></div>' +
       '<div class="ap-f"><label>Qty <span style="color:#c0392b">*</span></label><input type="number" id="pcDQty" min="0" step="any" placeholder="0" onkeydown="if(event.key===\'Enter\')pcDAdd()"/></div>' +
       '<div class="ap-f"><label>Remarks (DR / RIS no.)</label><input type="text" id="pcDRem" placeholder="optional" onkeydown="if(event.key===\'Enter\')pcDAdd()"/></div></div>' +
       '<div class="ap-ro" id="pcDDesc" style="margin:6px 0 0;min-height:1em"></div>' +
       '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:center">' +
-        '<label class="pc-toggle"><input type="checkbox" id="pcDNoExp" onchange="var e=document.getElementById(\'pcDExp\');e.disabled=this.checked;if(this.checked)e.value=\'\'"/> No expiry</label>' +
         '<label class="pc-toggle"><input type="checkbox" id="pcDAdv"/> Advance stock</label><span style="flex:1"></span>' +
         '<button class="pc-big blue" onclick="pcDAdd()">+ Add to Cart</button><button class="pc-big red" onclick="pcDClear()">Clear</button></div></div>' +
     '<div class="pc-card"><h2>🛒 Cart Items <span class="n" id="pcDCartN">(0 items)</span></h2><div id="pcDCart"></div></div>' +
