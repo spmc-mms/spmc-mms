@@ -1606,6 +1606,7 @@ function mdyOpenPicker_(inp){
   try { pk.showPicker(); } catch(e){ try { pk.focus(); pk.click(); } catch(e2){} }
 }
 function mdyUpgrade(inp){
+  if (!inp.parentNode || !inp.isConnected) return;   // already replaced by a re-render
   if (inp._mdy) return;
   var raw = MDY_VALUE_.get.call(inp);                 // YYYY-MM-DD (or '')
   inp._mdy = true;
@@ -6001,7 +6002,7 @@ var PT_STAGE_LABEL = { 'TRANSMITTED TO CAO': 'Transmitted to CAO', 'TRANSMITTED 
                        'RE-TRANSMITTED TO PROCUREMENT': 'Re-transmitted to Procurement', 'RE-TRANSMITTED TO ACCTG': 'Re-transmitted to Acctg' };
 var PT_BADGE = {
   'RACK': 'b-rack', 'FOR IAR': 'b-for-iar', 'FOR INSPECTION': 'b-for-inspection', 'INSPECTED': 'b-inspected',
-  'ACCEPTED': 'b-accepted', 'TRANSMITTED': 'b-transmitted', 'RETURNED': 'b-returned', 'PARTIAL': 'b-partial',
+  'ACCEPTED': 'b-accepted', 'TRANSMITTED': 'b-transmitted', 'ACCTG FOR RECORDING': 'b-transmitted', 'RETURNED': 'b-returned', 'PARTIAL': 'b-partial',
   'FOR SOP': 'b-for-sop', 'PENDING': 'b-pending', 'TRANSMITTED TO CAO': 'b-trans-cao', 'TRANSMITTED TO BAC': 'b-trans-bac',
   'RETURNED BY ACCTG': 'b-returned-acctg', 'RE-TRANSMITTED TO CAO': 'b-resubmit', 'RE-TRANSMITTED TO PROCUREMENT': 'b-resubmit', 'RE-TRANSMITTED TO ACCTG': 'b-resubmit',
   'CANCELLED': 'b-cancelled', 'PROCESSED': 'b-processed', 'PROCESSED AS PARTIAL PAYMENT': 'b-proc-partial', 'PROCESSED AND FILED': 'b-proc-filed'
@@ -6012,7 +6013,7 @@ var PT_DST = { 'COMPLETE': 'complete', 'PARTIAL': 'partial', 'NO DELIVERY': 'nod
 function ptCanRoute(){ return ['Admin', 'Encoder', 'Approver'].indexOf(ME.role) !== -1; }
 function ptCanInspect(){ return ME.role === 'Inspector' || ME.role === 'Approver' || ME.role === 'Admin'; }
 function ptCanAccept(){ return ME.role === 'Acceptor' || ME.role === 'Approver' || ME.role === 'Admin'; }
-function ptStName(s){ return s === 'RETURNED' ? 'RETURNED BY ACCTG' : s; }
+function ptStName(s){ return s === 'RETURNED' ? 'RETURNED BY ACCTG' : s === 'TRANSMITTED' ? 'ACCTG FOR RECORDING' : s; }
 function ptBadge(s, clickAttr){
   return '<span class="pt-badge ' + (PT_BADGE[s] || 'b-rack') + (clickAttr ? ' pt-click' : '') + '"' + (clickAttr || '') + '>' + esc(ptStName(s)) + '</span>';
 }
@@ -6072,6 +6073,7 @@ async function ptLoad(quiet){
     try { PT_DATES = {}; (await fetchAll(function(){ return sb.from('po_headers').select('po_number,mms_received_date,due_date').order('po_number'); })).forEach(function(h){ PT_DATES[ptKey(h.po_number)] = { mms: h.mms_received_date, due: h.due_date }; }); }
     catch(eD){ try { (await fetchAll(function(){ return sb.from('po_headers').select('po_number,due_date').order('po_number'); })).forEach(function(h){ PT_DATES[ptKey(h.po_number)] = { mms: null, due: h.due_date }; }); } catch(eD2){} }
     if (PT_TABS.some(function(t){ return t.key === 'summary'; })) await ptAsLoad();
+    await ptLoadIar();
     try { PT_DOCS = await fetchAll(function(){ return sb.from('v_po_documents').select('id,doc_type,date_received,po_number,matched_po,new_deadline,note').not('matched_po', 'is', null).order('date_received').order('id'); }); } catch(e2){ PT_DOCS = []; }
     ptChecksLoad();
     document.getElementById('ptUpdated').textContent = 'Updated ' + new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
@@ -6173,12 +6175,186 @@ function ptRender(){
     var hints = {
       inspection:  ['For Inspection', 'Mark an item Inspected once it has been checked and is ready for signature.'],
       acceptance:  ['For Acceptance', 'Mark an item Accepted once it has been signed by the Acceptor.'],
-      transmittal: ['For Transmittal to Acctg for Recording', 'Set the date transmitted, then the date returned, then Finalize (Partial, or Complete = FOR SOP).']
+      transmittal: ['For Transmittal to Acctg for Recording — per IAR', 'Each IAR (delivery) is followed on its own. Tick the accepted IARs → Transmit & print the transmittal (status ACCTG FOR RECORDING). When Accounting returns them, tick → Set returned to MMS, then Finalize (Partial, or Complete = FOR SOP).']
     }[PT_TAB];
-    el.innerHTML = '<div class="pt-panel"' + radius + '><div class="pt-title">' + hints[0] + '</div><div class="pt-hint">' + hints[1] + '</div>' + ptTable(ptFilter(PT_TAB), PT_TAB) + '</div>';
+    el.innerHTML = '<div class="pt-panel"' + radius + '><div class="pt-title">' + hints[0] + '</div><div class="pt-hint">' + hints[1] + '</div>' + (PT_TAB === 'transmittal' ? ptTransTab() : ptTable(ptFilter(PT_TAB), PT_TAB)) + '</div>';
+    if (PT_TAB === 'transmittal') ptTrTable();
   }
 }
 function ptSwitch(k){ PT_TAB = k; ptRender(); }
+// ── Transmittal to Accounting for recording — per IAR (receipt) ───────────────
+//  Each receipt (IAR) has its own trail: ACCTG FOR RECORDING (transmitted) → RETURNED.
+//  Tick IARs → Transmit & print the transmittal (DELIVERIES PER IAR TRANSMITTED TO ACCOUNTING FOR RECORDING);
+//  tick IARs back from Accounting → Set Returned; reprint a transmittal by its date.
+var PT_IAR = {};                    // receive_id -> { iar, date }
+var PT_TR_SEL = {}, PT_TR_F = 'ACCEPTED', PT_TR_Q = '', PT_TR_UNIT = '';
+function ptIarOf(e){ return (PT_IAR[e.receive_id] || {}).iar || ''; }
+function ptRcvDate(e){ return (PT_IAR[e.receive_id] || {}).date || ''; }
+async function ptLoadIar(){
+  try { PT_IAR = {}; (await fetchAll(function(){ return sb.from('receipts').select('receive_id,iar_no,date_received').not('po_number', 'is', null).order('receive_id'); }))
+          .forEach(function(r){ PT_IAR[r.receive_id] = { iar: r.iar_no || '', date: r.date_received || '' }; }); } catch(e){}
+}
+var PT_RANK = { 'FOR IAR': 1, 'FOR INSPECTION': 2, 'INSPECTED': 3, 'ACCEPTED': 4, 'TRANSMITTED': 5, 'RETURNED': 6 };
+// the IARs of a PO and a short line: "2 IARs — 1 at Acctg for recording · 1 returned"
+function ptIarsOf(po){ var k = ptKey(po); return PT_ENTRIES.filter(function(e){ return ptKey(e.po_number) === k; }).sort(function(a, b){ return String(a.date_created) < String(b.date_created) ? -1 : 1; }); }
+function ptIarLine(list){
+  if (list.length < 2) return '';
+  var c = {}; list.forEach(function(e){ var s = ptStName(e.status); c[s] = (c[s] || 0) + 1; });
+  return list.length + ' IARs: ' + Object.keys(c).map(function(s){ return c[s] + ' ' + (s === 'ACCTG FOR RECORDING' ? 'at Acctg' : s === 'RETURNED BY ACCTG' ? 'returned' : s.toLowerCase()); }).join(' · ');
+}
+function ptIarTable(po){
+  var list = ptIarsOf(po); if (!list.length) return '';
+  return '<div class="pt-card" style="margin-top:14px"><div class="pt-label">IARs of this PO (' + list.length + ') — each delivery is followed on its own</div>' +
+    '<div class="pt-scroll"><table class="pt-table"><thead><tr><th>IAR No.</th><th>Receive ID</th><th>Date received</th><th>Status</th><th>Transmitted to Acctg</th><th>Returned to MMS</th></tr></thead><tbody>' +
+    list.map(function(e){ return '<tr><td><b>' + esc(ptIarOf(e) || '—') + '</b></td><td>' + esc(e.receive_id || '') + '</td><td>' + esc(ptD(ptRcvDate(e))) + '</td><td>' + ptBadge(e.status) + '</td>' +
+      '<td>' + esc(ptD(e.date_transmitted)) + '</td><td>' + esc(ptD(e.date_returned)) + '</td></tr>'; }).join('') + '</tbody></table></div></div>';
+}
+function ptTrRows(){
+  var q = PT_TR_Q.trim().toLowerCase();
+  return ptFilter('transmittal').filter(function(e){
+    if (PT_TR_F && e.status !== PT_TR_F) return false;
+    if (PT_TR_UNIT && e.category !== PT_TR_UNIT) return false;
+    return !q || [e.po_number, e.supplier, e.receive_id, ptIarOf(e)].join(' ').toLowerCase().indexOf(q) !== -1;
+  });
+}
+function ptTransTab(){
+  var all = ptFilter('transmittal'), cnt = function(s){ return all.filter(function(e){ return e.status === s; }).length; };
+  var chip = function(s, t, c, b){ var on = PT_TR_F === s; return '<button class="mn-chip' + (on ? ' on' : '') + '" style="--c:' + c + ';--b:' + b + '" onclick="PT_TR_F=\'' + s + '\';PT_TR_SEL={};ptRender()"><b>' + (s ? cnt(s) : all.length) + '</b>' + t + '</button>'; };
+  var cats = ['SUPPLIES UNIT', 'DRUGS AND MEDS', 'GASES', 'NSCM', 'EQUIPMENT', 'HARDWARE', 'CATERING'];
+  var dates = {}; PT_ENTRIES.forEach(function(e){ if (e.date_transmitted) dates[String(e.date_transmitted).slice(0, 10)] = (dates[String(e.date_transmitted).slice(0, 10)] || 0) + 1; });
+  var dl = Object.keys(dates).sort().reverse();
+  var can = ptCanRoute();
+  return '<div class="mn-chips" style="margin-bottom:10px">' + chip('ACCEPTED', 'Ready to transmit', '#15803d', '#dcfce7') + chip('TRANSMITTED', 'Acctg for recording', '#7e22ce', '#f3e8ff') +
+      chip('RETURNED', 'Returned to MMS — finalize', '#be123c', '#ffe4e6') + chip('', 'All', '#1a3a5c', '#eef3f9') + '</div>' +
+    '<div class="pt-filters"><input type="text" placeholder="Search PO No, supplier, IAR No or Receive ID…" value="' + esc(PT_TR_Q) + '" oninput="PT_TR_Q=this.value;ptTrTable()"/>' +
+      '<select onchange="PT_TR_UNIT=this.value;ptTrTable()"><option value="">All units</option>' + cats.map(function(c){ return '<option' + (c === PT_TR_UNIT ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select>' +
+      '<span style="flex:1"></span>' +
+      (dl.length ? '<select id="ptTrRe"><option value="">Reprint a transmittal…</option>' + dl.map(function(d){ return '<option value="' + d + '">' + esc(ptD(d)) + ' — ' + dates[d] + ' IAR(s)</option>'; }).join('') + '</select>' +
+        '<button class="pt-btn pt-gray" onclick="ptTrReprint()">🖨 Reprint</button>' : '') + '</div>' +
+    (can ? '<div id="ptTrBar" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0"></div>' : '') +
+    '<div id="ptTrTbl"></div>';
+}
+function ptTrTable(){
+  var el = document.getElementById('ptTrTbl'); if (!el) return;
+  var rows = ptTrRows(), can = ptCanRoute();
+  Object.keys(PT_TR_SEL).forEach(function(id){ if (!rows.some(function(e){ return e.trail_id === id; })) delete PT_TR_SEL[id]; });
+  var selectable = function(e){ return can && (e.status === 'ACCEPTED' || e.status === 'TRANSMITTED'); };
+  var allOn = rows.filter(selectable).length && rows.filter(selectable).every(function(e){ return PT_TR_SEL[e.trail_id]; });
+  el.innerHTML = !rows.length ? '<div class="pt-empty">Nothing here right now.</div>' :
+    '<div class="pt-scroll"><table class="pt-table"><thead><tr>' + (can ? '<th style="width:34px"><input type="checkbox" title="Tick all"' + (allOn ? ' checked' : '') + ' onchange="ptTrAll(this.checked)"/></th>' : '') +
+    '<th>PO No.</th><th>Unit</th><th>Supplier</th><th>IAR No.</th><th>Receive ID</th><th>Date received</th><th>Delivery</th><th>Status</th><th>Transmitted</th><th>Returned</th><th>Action</th></tr></thead><tbody>' +
+    rows.map(function(e){ var id = esc(e.trail_id);
+      return '<tr' + (PT_TR_SEL[e.trail_id] ? ' style="background:#f5f0ff"' : '') + '>' + (can ? '<td>' + (selectable(e) ? '<input type="checkbox"' + (PT_TR_SEL[e.trail_id] ? ' checked' : '') + ' onchange="ptTrPick(\'' + id + '\',this.checked)"/>' : '') + '</td>' : '') +
+        '<td><b>' + esc(e.po_number) + '</b></td><td><span class="pt-cat">' + esc(e.category) + '</span></td><td>' + esc(e.supplier) + '</td><td><b>' + esc(ptIarOf(e) || '—') + '</b></td>' +
+        '<td>' + esc(e.receive_id || '') + '</td><td>' + esc(ptD(ptRcvDate(e))) + '</td><td>' + ptDst(e.delivery_status) + '</td><td>' + ptBadge(e.status) + '</td>' +
+        '<td>' + esc(ptD(e.date_transmitted)) + '</td><td>' + esc(ptD(e.date_returned)) + '</td><td>' + (can ? ptActionFor(e, 'row') : '—') + '</td></tr>'; }).join('') + '</tbody></table></div>';
+  ptTrBar();
+}
+function ptTrPick(id, on){ if (on) PT_TR_SEL[id] = true; else delete PT_TR_SEL[id]; ptTrTable(); }
+function ptTrAll(on){ PT_TR_SEL = {}; if (on) ptTrRows().forEach(function(e){ if (e.status === 'ACCEPTED' || e.status === 'TRANSMITTED') PT_TR_SEL[e.trail_id] = true; }); ptTrTable(); }
+function ptTrSel(st){ return ptTrRows().filter(function(e){ return PT_TR_SEL[e.trail_id] && e.status === st; }); }
+function ptTrBar(){
+  var el = document.getElementById('ptTrBar'); if (!el) return;
+  var a = ptTrSel('ACCEPTED'), t = ptTrSel('TRANSMITTED');
+  el.innerHTML = '<span class="pt-note" style="margin:0">Tick the IARs, then:</span>' +
+    '<button class="pt-btn pt-purple"' + (a.length ? '' : ' disabled') + ' onclick="ptTrOpen()">📨 Transmit to Acctg & print transmittal (' + a.length + ')</button>' +
+    '<input type="date" id="ptTrRetD" value="' + ymd(new Date()) + '"/><button class="pt-btn pt-rose"' + (t.length ? '' : ' disabled') + ' onclick="ptTrReturn()">↩ Set returned to MMS (' + t.length + ')</button>';
+}
+// IAR numbers of one PO in one line: S-20262981, S-20262982 → S-20262981-82
+function ptIarJoin(list){
+  list = list.filter(Boolean).sort(); if (list.length < 2) return list[0] || '';
+  var m = list.map(function(s){ return /^(.*?)(\d+)$/.exec(s); });
+  var seq = m.every(function(x, i){ return x && x[1] === m[0][1] && x[2].length === m[0][2].length && (i === 0 || Number(x[2]) === Number(m[i - 1][2]) + 1); });
+  if (!seq) return list.join(', ');
+  var a = list[0], b = list[list.length - 1], k = 0; while (k < a.length && a.charAt(k) === b.charAt(k)) k++;
+  return a + '-' + b.slice(Math.min(k, b.length - 2));
+}
+// rows of the transmittal: one per PO (its IARs joined), in the order ticked
+function ptTrGroups(entries){
+  var g = {}, order = [];
+  entries.forEach(function(e){ var k = ptKey(e.po_number); if (!g[k]){ g[k] = { po: e.po_number, supplier: e.supplier, iars: [], list: [], complete: e.delivery_status === 'COMPLETE', ret: '' }; order.push(k); }
+    g[k].iars.push(ptIarOf(e)); g[k].list.push(e); if (e.date_returned) g[k].ret = e.date_returned; });
+  return order.map(function(k){ var x = g[k]; x.iar = ptIarJoin(x.iars); x.remarks = x.complete ? 'COMPLETE' : 'PARTIAL'; return x; });
+}
+function ptTrOpen(){
+  var a = ptTrSel('ACCEPTED'); if (!a.length) return;
+  var noIar = a.filter(function(e){ return !ptIarOf(e); });
+  var gs = ptTrGroups(a); PT_TR_GROUPS = gs;
+  var box = document.getElementById('ptModalBox'); box.classList.add('wide'); box.classList.remove('xwide');
+  box.innerHTML = '<div class="pt-mhead"><b>📨 Transmit to Accounting for recording</b><div class="pt-msub">' + a.length + ' IAR(s) · ' + gs.length + ' PO(s)</div></div>' +
+    (noIar.length ? '<p class="pt-note" style="color:#b45309">⚠ ' + noIar.length + ' receipt(s) have no IAR No. yet: ' + esc(noIar.map(function(e){ return e.receive_id; }).join(', ')) + '</p>' : '') +
+    '<div class="pt-daterow" style="margin:8px 0 12px"><label style="font-weight:700;font-size:.8rem">Date transmitted</label><input type="date" id="ptTrD" value="' + ymd(new Date()) + '"/></div>' +
+    '<div class="pt-scroll"><table class="pt-table"><thead><tr><th>No.</th><th>PO Number</th><th>Supplier</th><th>IAR Number</th><th>Remarks</th></tr></thead><tbody>' +
+    gs.map(function(x, i){ return '<tr><td>' + (i + 1) + '</td><td><b>' + esc(x.po) + '</b></td><td>' + esc(x.supplier) + '</td><td>' + esc(x.iar || '—') + '</td>' +
+      '<td><select id="ptTrRm' + i + '"><option' + (x.remarks === 'COMPLETE' ? ' selected' : '') + '>COMPLETE</option><option' + (x.remarks === 'PARTIAL' ? ' selected' : '') + '>PARTIAL</option></select></td></tr>'; }).join('') +
+    '</tbody></table></div><p class="pt-note">Prepared by: <b>' + esc(String(ME.full_name || ME.username || '').toUpperCase()) + '</b>. Received by / Date stay blank for Accounting to sign. Their status becomes ACCTG FOR RECORDING.</p>' +
+    '<div class="pt-mfoot"><button class="pt-btn pt-gray" onclick="ptCloseModal()">Cancel</button> <button class="pt-btn pt-purple" id="ptTrGo" onclick="ptTrGo()">📨 Transmit & print</button></div>';
+  document.getElementById('ptModal').classList.remove('pt-hidden');
+}
+var PT_TR_GROUPS = [];
+async function ptTrGo(){
+  var d = document.getElementById('ptTrD').value; if (!d){ ptToast('Set the date transmitted.', true); return; }
+  PT_TR_GROUPS.forEach(function(x, i){ x.remarks = document.getElementById('ptTrRm' + i).value; });
+  var w = window.open('', '_blank'); if (!w){ ptToast('Please allow pop-ups for this site to print.', true); return; }
+  w.document.write('<p style="font-family:Arial">Saving…</p>');
+  var btn = document.getElementById('ptTrGo'); btn.disabled = true;
+  var done = [], fail = [];
+  for (var i = 0; i < PT_TR_GROUPS.length; i++){
+    for (var j = 0; j < PT_TR_GROUPS[i].list.length; j++){
+      var e = PT_TR_GROUPS[i].list[j];
+      try { var r = await sb.rpc('po_trail_advance', { p_trail_id: e.trail_id, p_action: 'TRANSMIT', p_date: d }); if (r.error) throw r.error; done.push(e.trail_id); }
+      catch(err){ fail.push((ptIarOf(e) || e.receive_id) + ': ' + errText(err)); }
+    }
+  }
+  for (var k = 0; k < done.length; k++){ try { await ptRefreshOne(done[k]); } catch(e2){} }
+  var gs = PT_TR_GROUPS.map(function(x){ return Object.assign({}, x, { list: x.list.filter(function(e){ return done.indexOf(e.trail_id) !== -1; }) }); }).filter(function(x){ return x.list.length; });
+  gs.forEach(function(x){ x.iar = ptIarJoin(x.list.map(ptIarOf)); x.ret = ''; });
+  if (gs.length) ptTrPrint(w, d, gs); else w.close();
+  PT_TR_SEL = {}; ptCloseModal(); ptRender();
+  ptToast(fail.length ? '⚠ ' + done.length + ' transmitted; not saved: ' + fail.join(' · ') : done.length + ' IAR(s) transmitted to Acctg for recording.', !!fail.length);
+}
+async function ptTrReturn(){
+  var t = ptTrSel('TRANSMITTED'), d = document.getElementById('ptTrRetD').value; if (!t.length) return;
+  if (!d){ ptToast('Set the date returned.', true); return; }
+  if (!confirm('Set ' + t.length + ' IAR(s) as RETURNED to MMS on ' + ptD(d) + '?')) return;
+  var fail = [];
+  for (var i = 0; i < t.length; i++){
+    try { var r = await sb.rpc('po_trail_advance', { p_trail_id: t[i].trail_id, p_action: 'RETURN', p_date: d }); if (r.error) throw r.error; await ptRefreshOne(t[i].trail_id); }
+    catch(err){ fail.push((ptIarOf(t[i]) || t[i].receive_id) + ': ' + errText(err)); }
+  }
+  PT_TR_SEL = {}; ptRender();
+  ptToast(fail.length ? '⚠ Not saved: ' + fail.join(' · ') : t.length + ' IAR(s) returned to MMS.', !!fail.length);
+}
+function ptTrReprint(){
+  var d = (document.getElementById('ptTrRe') || {}).value; if (!d){ ptToast('Pick the date of the transmittal to reprint.', true); return; }
+  var list = PT_ENTRIES.filter(function(e){ return e.date_transmitted && String(e.date_transmitted).slice(0, 10) === d; })
+    .sort(function(a, b){ return String(a.last_updated_at || '') < String(b.last_updated_at || '') ? -1 : 1; });
+  var w = window.open('', '_blank'); if (!w){ ptToast('Please allow pop-ups for this site to print.', true); return; }
+  ptTrPrint(w, d, ptTrGroups(list));
+}
+function ptLongDate(d){ var m = ['January','February','March','April','May','June','July','August','September','October','November','December'], p = String(d).slice(0, 10).split('-');
+  return m[Number(p[1]) - 1] + ' ' + Number(p[2]) + ', ' + p[0]; }
+function ptTrPrint(w, d, gs){
+  var by = esc(String(ME.full_name || ME.username || '').toUpperCase());
+  var body = gs.map(function(x, i){ return '<tr><td class="c">' + (i + 1) + '</td><td class="c">' + esc(x.po) + '</td><td>' + esc(x.supplier || '') + '</td><td class="c">' + esc(x.iar || '') + '</td>' +
+    '<td class="c">' + esc(x.remarks) + '</td><td class="c">' + esc(x.ret ? ptD(x.ret) : '') + '</td></tr>'; }).join('');
+  w.document.open();
+  w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Transmittal ' + esc(ptD(d)) + '</title><style>' +
+    '@page{size:8.5in 14in;margin:.6in .5in}body{font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#000;margin:0}' +
+    '.h1{font-size:11px}.h2{font-size:11px;font-weight:700;margin-top:1px}.dt{margin:18px 0 22px}.dt span{display:inline-block;width:140px;white-space:nowrap}' +
+    'table{width:100%;border-collapse:collapse}th,td{border:1px solid #000;padding:2px 4px;font-size:10.5px;vertical-align:middle}th{font-weight:700;text-align:center;height:34px}' +
+    'td.c{text-align:center}tr{page-break-inside:avoid}thead{display:table-header-group}' +
+    '.sig{display:flex;justify-content:space-between;margin-top:30px;padding:0 20px}.sig div{width:40%}.ln{border-bottom:1px solid #000;display:inline-block;min-width:140px;margin-top:16px}' +
+    '</style></head><body><div class="h1">MATERIAL MANAGEMENT SECTION</div><div class="h2">DELIVERIES PER IAR TRANSMITTED TO ACCOUNTING FOR RECORDING</div>' +
+    '<div class="dt"><span>DATE TRANSMITTED:</span>' + esc(ptLongDate(d)) + '</div>' +
+    '<table><colgroup><col style="width:4%"><col style="width:14%"><col style="width:37%"><col style="width:14%"><col style="width:13%"><col style="width:13%"></colgroup>' +
+    '<thead><tr><th>NO.</th><th>PO NUMBER</th><th>SUPPLIER</th><th>IAR NUMBER</th><th>REMARKS</th><th>DATE<br>RETURNED TO<br>MMS</th></tr></thead><tbody>' + body + '</tbody></table>' +
+    '<div class="sig"><div>PREPARED BY:<br><span style="display:inline-block;margin-top:18px;border-bottom:1px solid #000;padding:0 2px">' + by + '</span></div>' +
+    '<div>RECEIVED BY:<br><span class="ln"></span><br><br>DATE:</div></div>' +
+    '<script>window.onload=function(){setTimeout(function(){window.print()},200)}<\/script></body></html>');
+  w.document.close();
+}
+
 // ── After SOP: POs whose SOP is done, followed through CAO / Accounting ─────────
 // (SOP Monitoring rows that are no longer FOR SOP / PENDING — incl. the old app's records)
 var PT_AS_ROWS = [];
@@ -6195,9 +6371,9 @@ function ptOnCat(v){ PT_CAT = v; ptRenderSummary(); }
 // One row per PO: its item lines (from the PO Trail) and its SOP Monitoring record (For SOP, Pending,
 // Transmitted to CAO, Returned by Acctg, Processed … — incl. the old PO Monitoring app's records)
 var PT_SUM_ST = '';   // status chip picked on the Summary ('' = all)
-var PT_TRAIL_ST = ['RACK', 'FOR IAR', 'FOR INSPECTION', 'INSPECTED', 'ACCEPTED', 'TRANSMITTED', 'PARTIAL', 'CANCELLED'];
+var PT_TRAIL_ST = ['RACK', 'FOR IAR', 'FOR INSPECTION', 'INSPECTED', 'ACCEPTED', 'ACCTG FOR RECORDING', 'PARTIAL', 'CANCELLED'];
 var PT_TRAIL_CHIP = { 'RACK': ['#566573', '#f2f3f4', '📦'], 'FOR IAR': ['#1f618d', '#eaf2f8', '🧾'], 'FOR INSPECTION': ['#4338ca', '#eef2ff', '🔍'], 'INSPECTED': ['#4338ca', '#e0e7ff', '✔'],
-  'ACCEPTED': ['#15803d', '#dcfce7', '👍'], 'TRANSMITTED': ['#7e22ce', '#f3e8ff', '📨'], 'RETURNED': ['#be123c', '#ffe4e6', '↩'], 'PARTIAL': ['#b45309', '#fef3c7', '◐'], 'CANCELLED': ['#7f8c8d', '#eceff1', '✕'] };
+  'ACCEPTED': ['#15803d', '#dcfce7', '👍'], 'ACCTG FOR RECORDING': ['#7e22ce', '#f3e8ff', '📨'], 'RETURNED': ['#be123c', '#ffe4e6', '↩'], 'PARTIAL': ['#b45309', '#fef3c7', '◐'], 'CANCELLED': ['#7f8c8d', '#eceff1', '✕'] };
 // a PO with no receiving in the app yet (e.g. imported from MANUAL MONITORING): status from its delivery
 function ptNoTrailSt(lines){
   var d = 0, b = 0; lines.forEach(function(l){ d += Number(l.qty_delivered) || 0; b += Number(l.balance) || 0; });
@@ -6214,7 +6390,12 @@ function ptPOs(){
     if (!p.rec || (!p.rec.id && r.id) || (!!r.id === !!p.rec.id && String(r.updated_at || '') > String(p.rec.updated_at || ''))) p.rec = r;
     p.supplier = p.supplier || r.supplier; p.category = p.category || r.unit; });
   var ent = {};
-  PT_ENTRIES.forEach(function(e){ var k = ptKey(e.po_number), s = ptStamp(e); if (!ent[k] || s > ent[k].s) ent[k] = { s: s, st: e.status }; });
+  // the PO's trail status: the latest change, but while an IAR is not yet finalized the least advanced open IAR wins
+  // (e.g. IAR 1 returned, IAR 2 still ACCTG FOR RECORDING → the PO shows ACCTG FOR RECORDING)
+  PT_ENTRIES.forEach(function(e){ var k = ptKey(e.po_number), s = ptStamp(e), x = ent[k] || (ent[k] = { s: '', st: '', open: null, all: [] });
+    x.all.push(e); if (s > x.s){ x.s = s; x.st = e.status; }
+    if (PT_RANK[e.status] && (!x.open || PT_RANK[e.status] < PT_RANK[x.open])) x.open = e.status; });
+  Object.keys(ent).forEach(function(k){ var x = ent[k]; if (x.open) x.st = x.open; x.iars = ptIarLine(x.all); });
   return keys.map(function(k){
     var p = map[k], te = ent[k], rec = p.rec;
     var recStamp = rec ? String(rec.updated_at || rec.filed_date || rec.transmitted_date || rec.processed_date || rec.date_received || '') : '';
@@ -6223,7 +6404,7 @@ function ptPOs(){
     else if (rec && (!te || recStamp >= te.s || PT_POST_FINAL.indexOf(te.st) !== -1)){ p.status = rec.sop_status; p.other = te && PT_POST_FINAL.indexOf(te.st) === -1 ? te.st : ''; }
     else { p.status = trailSt; p.other = rec ? rec.sop_status : ''; }
     p.status = ptStName(p.status); p.other = ptStName(p.other);
-    p.stamp = [te ? te.s : '', recStamp].sort().pop();
+    p.stamp = [te ? te.s : '', recStamp].sort().pop(); p.iars = te ? te.iars : '';
     return p;
   });
 }
@@ -6281,7 +6462,8 @@ function ptRenderSummary(){
       '<td class="pt-wrap"' + wrapTd + '>' + items + '</td><td style="text-align:right;white-space:nowrap">' + (amt != null && amt !== '' ? M(amt, false) : '—') + '</td>' +
       '<td' + wrapTd + '>' + (n ? ptDst(p.overall) : '—') + '</td><td class="pt-wrap"' + wrapTd.replace('"', '"font-size:.74rem;') + '>' + (lr || '—') + '</td>' +
       '<td' + wrapTd + '>' + ptBadge(p.status || 'RACK', ' onclick="ptOpenPo(\'' + esc(p.key).replace(/'/g, "\\'") + '\')" title="Click to view / update this PO"') +
-        (p.other && p.other !== p.status ? '<div class="pt-note" style="margin:3px 0 0">also: ' + esc(p.other) + '</div>' : '') + '</td></tr>';
+        (p.other && p.other !== p.status ? '<div class="pt-note" style="margin:3px 0 0">also: ' + esc(p.other) + '</div>' : '') +
+        (p.iars ? '<div class="pt-note" style="margin:3px 0 0;white-space:normal">' + esc(p.iars) + '</div>' : '') + '</td></tr>';
   });
   document.getElementById('ptSumArea').innerHTML = h + '</tbody></table>';
 }
@@ -6303,7 +6485,7 @@ function ptOpenPo(key){
       ? '<div id="monEdPt"><p class="pt-note">📋 ' + esc(p.category) + ' — you can already list the <b>lacking requirements</b> and remarks while this PO is still on going. ' +
         '<button class="pt-btn pt-indigo" onclick="ptEqLacking(\'' + esc(key) + '\')">📋 Lacking requirements / remarks</button></p></div>'
       : '<p class="pt-note">No SOP record yet — the SOP status (For SOP, Pending, Processed …) starts once the PO is finalized FOR SOP or added in SOP Monitoring.</p>') +
-    lines + '<div id="ptPoRem"></div>' + ptDocsOnFile(p.po_number) +
+    ptIarTable(p.po_number) + lines + '<div id="ptPoRem"></div>' + ptDocsOnFile(p.po_number) +
     '<div class="pt-mfoot"><button class="pt-btn pt-gray" onclick="ptCloseModal()">Close</button></div>';
   document.getElementById('ptModal').classList.remove('pt-hidden');
   if (a) monEdit(a.id || 0, a.id ? null : a.po_number);
@@ -6358,10 +6540,10 @@ function ptActionFor(e, where){
       return '<button class="pt-btn pt-green" onclick="ptAct(\'' + id + '\',\'ACCEPT\',null,' + inModal + ')">Mark Accepted</button>';
     case 'ACCEPTED':
       return '<div class="pt-daterow"><input type="date" id="' + dId + '" value="' + ymd(new Date()) + '"/>' +
-        '<button class="pt-btn pt-purple" onclick="ptAct(\'' + id + '\',\'TRANSMIT\',\'' + dId + '\',' + inModal + ')">Set Transmitted</button></div>';
+        '<button class="pt-btn pt-purple" onclick="ptAct(\'' + id + '\',\'TRANSMIT\',\'' + dId + '\',' + inModal + ')">Transmit to Acctg for recording</button></div>';
     case 'TRANSMITTED':
       return '<div class="pt-daterow"><input type="date" id="' + dId + '" value="' + ymd(new Date()) + '"/>' +
-        '<button class="pt-btn pt-rose" onclick="ptAct(\'' + id + '\',\'RETURN\',\'' + dId + '\',' + inModal + ')">Set Returned</button></div>';
+        '<button class="pt-btn pt-rose" onclick="ptAct(\'' + id + '\',\'RETURN\',\'' + dId + '\',' + inModal + ')">Set Returned to MMS</button></div>';
     case 'RETURNED':
       var complete = e.delivery_status === 'COMPLETE';
       return '<button class="pt-btn ' + (complete ? 'pt-green' : 'pt-gray') + '" onclick="ptAct(\'' + id + '\',\'' + (complete ? 'FINALIZE_COMPLETE' : 'FINALIZE_PARTIAL') + '\',null,' + inModal + ')">' +
@@ -6371,6 +6553,11 @@ function ptActionFor(e, where){
 }
 
 async function ptAct(trailId, action, dateElId, fromModal){
+  if (action === 'FINALIZE_COMPLETE'){
+    var me_ = ptEntry(trailId), open = me_ ? ptIarsOf(me_.po_number).filter(function(e){ return e.trail_id !== trailId && PT_RANK[e.status] && e.status !== 'RETURNED'; }) : [];
+    if (open.length && !confirm('This PO still has ' + open.length + ' IAR(s) not yet back from Accounting: ' + open.map(function(e){ return (ptIarOf(e) || e.receive_id) + ' (' + ptStName(e.status) + ')'; }).join(', ') +
+        '.\n\nFinalize as Complete (FOR SOP) anyway?')) return;
+  }
   var d = null;
   if (dateElId){ var el = document.getElementById(dateElId); d = el && el.value ? el.value : null; }
   var btns = document.querySelectorAll('#ptMain .pt-btn'); btns.forEach(function(b){ b.disabled = true; });
@@ -6428,7 +6615,7 @@ function ptOpenLine(lineId){
   } else {
     var can = (status === 'FOR INSPECTION') ? ptCanInspect() : (status === 'INSPECTED') ? ptCanAccept() : ptCanRoute();
     var waiting = { 'FOR IAR': 'Waiting to be sent for inspection.', 'FOR INSPECTION': 'Waiting on the Inspector.', 'INSPECTED': 'Waiting on the Acceptor.',
-                    'ACCEPTED': 'Ready for transmittal to Accounting.', 'TRANSMITTED': 'With Accounting.', 'RETURNED': 'Back from Accounting — awaiting finalization.' }[status] || '';
+                    'ACCEPTED': 'Ready for transmittal to Accounting.', 'TRANSMITTED': 'With Accounting for recording.', 'RETURNED': 'Back from Accounting — awaiting finalization.' }[status] || '';
     body = can ? ptActionFor(e, 'modal') : '<p class="pt-note">' + waiting + '</p>';
     body += ptMiniHistory(e);
   }
@@ -8091,7 +8278,7 @@ function rpSwitch(t){
       '<div class="ap-f"><label>Delivery Status</label><select id="rpPoSt"><option value="">All</option><option>OPEN</option><option>PARTIAL</option><option>COMPLETE</option><option value="NOT COMPLETE">Not complete (open + partial)</option></select></div>' +
       '<div class="ap-f"><label>Fund Cluster</label><select id="rpFund"><option value="">All funds</option></select></div>' +
       '<div class="ap-f"><label>PO Trail</label><select id="rpTrail"><option value="">All</option><option value="LACKING">With lacking documents (PENDING)</option>' +
-        apOpt(['RACK','FOR IAR','FOR INSPECTION','INSPECTED','ACCEPTED','TRANSMITTED','PARTIAL','CANCELLED','FOR SOP','PENDING','TRANSMITTED TO CAO','TRANSMITTED TO BAC','RETURNED BY ACCTG','RE-TRANSMITTED TO CAO','RE-TRANSMITTED TO PROCUREMENT','RE-TRANSMITTED TO ACCTG','PROCESSED','PROCESSED AS PARTIAL PAYMENT','PROCESSED AND FILED']) + '</select></div>' +
+        apOpt(['RACK','FOR IAR','FOR INSPECTION','INSPECTED','ACCEPTED'],'') + '<option value="TRANSMITTED">ACCTG FOR RECORDING</option>' + apOpt(['PARTIAL','CANCELLED','FOR SOP','PENDING','TRANSMITTED TO CAO','TRANSMITTED TO BAC','RETURNED BY ACCTG','RE-TRANSMITTED TO CAO','RE-TRANSMITTED TO PROCUREMENT','RE-TRANSMITTED TO ACCTG','PROCESSED','PROCESSED AS PARTIAL PAYMENT','PROCESSED AND FILED']) + '</select></div>' +
       '<div class="ap-f"><label>Supplier</label><input type="text" id="rpSup" list="rpSupDl" placeholder="All suppliers — type to pick" autocomplete="off"/>' +
         '<datalist id="rpSupDl">' + ((AP_LISTS && AP_LISTS.sup) || []).map(function(x){ return '<option value="' + esc(x.supplier_name) + '"></option>'; }).join('') + '</datalist></div>' +
       apField('PO Date from', 'rpFrom', '', { type: 'date' }) + apField('PO Date to', 'rpTo', '', { type: 'date' });
@@ -8378,6 +8565,7 @@ async function rpRun(){
         var tr = l.trail_status;
         if (g.trails.RETURNED){ delete g.trails.RETURNED; g.trails['RETURNED BY ACCTG'] = true; }
         if (tr === 'RETURNED') tr = 'RETURNED BY ACCTG';
+        if (tr === 'TRANSMITTED') tr = 'ACCTG FOR RECORDING';
         if (Object.keys(g.trails).length === 1 && g.trails.RACK){ tr = g.b <= 0 ? (g.d > 0 ? 'FOR SOP' : 'CANCELLED') : (g.d > 0 ? 'PARTIAL' : 'RACK'); g.trails = {}; g.trails[tr] = true; }
         return { trails: g.trails, sop: r ? r.sop_status : '', lk: ll,
           row: [k, l.noa_number ? (l.category === 'CATERING' ? 'PR# ' : '') + l.noa_number : '', l.category, l.txn_type || 'REGULAR STOCK', l.fund_cluster || '', l.supplier, l.po_date, l.due_date || '', g.n, g.o, g.d, g.b, g.amt.toFixed(2), l.overall_status, tr, r ? r.sop_status : '', ll.join('; ')] };
