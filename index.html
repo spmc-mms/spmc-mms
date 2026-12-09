@@ -6175,7 +6175,7 @@ function ptRender(){
     var hints = {
       inspection:  ['For Inspection', 'Mark an item Inspected once it has been checked and is ready for signature.'],
       acceptance:  ['For Acceptance', 'Mark an item Accepted once it has been signed by the Acceptor.'],
-      transmittal: ['For Transmittal to Acctg for Recording — per IAR', 'Each IAR (delivery) is followed on its own. Tick the accepted IARs → Transmit & print the transmittal (status ACCTG FOR RECORDING). When Accounting returns them, tick → Set returned to MMS, then Finalize (Partial, or Complete = FOR SOP).']
+      transmittal: ['For Transmittal to Acctg for Recording — per IAR', 'Each IAR (delivery) is followed on its own. Tick the accepted IARs → 🖨 Print Transmittal → check the transmittal → Print Transmittal (saves the date transmitted; status ACCTG FOR RECORDING). When Accounting returns them, tick → Set returned to MMS, then Finalize (Partial, or Complete = FOR SOP).']
     }[PT_TAB];
     el.innerHTML = '<div class="pt-panel"' + radius + '><div class="pt-title">' + hints[0] + '</div><div class="pt-hint">' + hints[1] + '</div>' + (PT_TAB === 'transmittal' ? ptTransTab() : ptTable(ptFilter(PT_TAB), PT_TAB)) + '</div>';
     if (PT_TAB === 'transmittal') ptTrTable();
@@ -6257,7 +6257,7 @@ function ptTrBar(){
   var el = document.getElementById('ptTrBar'); if (!el) return;
   var a = ptTrSel('ACCEPTED'), t = ptTrSel('TRANSMITTED');
   el.innerHTML = '<span class="pt-note" style="margin:0">Tick the IARs, then:</span>' +
-    '<button class="pt-btn pt-purple"' + (a.length ? '' : ' disabled') + ' onclick="ptTrOpen()">📨 Transmit to Acctg & print transmittal (' + a.length + ')</button>' +
+    '<button class="pt-btn pt-purple"' + (a.length ? '' : ' disabled') + ' onclick="ptTrOpen()">🖨 Print Transmittal (' + a.length + ' selected)</button>' +
     '<input type="date" id="ptTrRetD" value="' + ymd(new Date()) + '"/><button class="pt-btn pt-rose"' + (t.length ? '' : ' disabled') + ' onclick="ptTrReturn()">↩ Set returned to MMS (' + t.length + ')</button>';
 }
 // IAR numbers of one PO in one line: S-20262981, S-20262982 → S-20262981-82
@@ -6280,15 +6280,27 @@ function ptTrOpen(){
   var a = ptTrSel('ACCEPTED'); if (!a.length) return;
   var noIar = a.filter(function(e){ return !ptIarOf(e); });
   var gs = ptTrGroups(a); PT_TR_GROUPS = gs;
-  var box = document.getElementById('ptModalBox'); box.classList.add('wide'); box.classList.remove('xwide');
-  box.innerHTML = '<div class="pt-mhead"><b>📨 Transmit to Accounting for recording</b><div class="pt-msub">' + a.length + ' IAR(s) · ' + gs.length + ' PO(s)</div></div>' +
+  var by = esc(String(ME.full_name || ME.username || '').toUpperCase()), today = ymd(new Date());
+  var th = 'border:1px solid #000;padding:3px 5px;font-weight:700;text-align:center;font-size:11px', td = 'border:1px solid #000;padding:2px 5px;font-size:11px';
+  var box = document.getElementById('ptModalBox'); box.classList.add('wide'); box.classList.add('xwide');
+  box.innerHTML = '<div class="pt-mhead"><b>🖨 Print Transmittal</b><div class="pt-msub">' + a.length + ' IAR(s) · ' + gs.length + ' PO(s) — check the transmittal, set the date transmitted, then Print Transmittal</div></div>' +
     (noIar.length ? '<p class="pt-note" style="color:#b45309">⚠ ' + noIar.length + ' receipt(s) have no IAR No. yet: ' + esc(noIar.map(function(e){ return e.receive_id; }).join(', ')) + '</p>' : '') +
-    '<div class="pt-daterow" style="margin:8px 0 12px"><label style="font-weight:700;font-size:.8rem">Date transmitted</label><input type="date" id="ptTrD" value="' + ymd(new Date()) + '"/></div>' +
-    '<div class="pt-scroll"><table class="pt-table"><thead><tr><th>No.</th><th>PO Number</th><th>Supplier</th><th>IAR Number</th><th>Remarks</th></tr></thead><tbody>' +
-    gs.map(function(x, i){ return '<tr><td>' + (i + 1) + '</td><td><b>' + esc(x.po) + '</b></td><td>' + esc(x.supplier) + '</td><td>' + esc(x.iar || '—') + '</td>' +
-      '<td><select id="ptTrRm' + i + '"><option' + (x.remarks === 'COMPLETE' ? ' selected' : '') + '>COMPLETE</option><option' + (x.remarks === 'PARTIAL' ? ' selected' : '') + '>PARTIAL</option></select></td></tr>'; }).join('') +
-    '</tbody></table></div><p class="pt-note">Prepared by: <b>' + esc(String(ME.full_name || ME.username || '').toUpperCase()) + '</b>. Received by / Date stay blank for Accounting to sign. Their status becomes ACCTG FOR RECORDING.</p>' +
-    '<div class="pt-mfoot"><button class="pt-btn pt-gray" onclick="ptCloseModal()">Cancel</button> <button class="pt-btn pt-purple" id="ptTrGo" onclick="ptTrGo()">📨 Transmit & print</button></div>';
+    '<div style="background:#e9edf2;padding:18px;border-radius:10px;max-height:62vh;overflow:auto">' +
+    '<div style="background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif;max-width:780px;margin:0 auto;padding:36px 40px 48px;box-shadow:0 2px 10px rgba(0,0,0,.15)">' +
+      '<div style="font-size:11px">MATERIAL MANAGEMENT SECTION</div><div style="font-size:11px;font-weight:700">DELIVERIES PER IAR TRANSMITTED TO ACCOUNTING FOR RECORDING</div>' +
+      '<div style="margin:16px 0 20px;font-size:11px;display:flex;align-items:center;gap:12px"><span style="width:130px">DATE TRANSMITTED:</span>' +
+        '<input type="date" id="ptTrD" value="' + today + '" style="font-size:12px;padding:3px 6px;border:1px dashed #7e22ce;border-radius:4px;background:#faf5ff" title="Date transmitted — saved when you click Print Transmittal"/></div>' +
+      '<table style="width:100%;border-collapse:collapse"><colgroup><col style="width:5%"><col style="width:14%"><col style="width:36%"><col style="width:15%"><col style="width:15%"><col style="width:15%"></colgroup>' +
+      '<tr><th style="' + th + '">NO.</th><th style="' + th + '">PO NUMBER</th><th style="' + th + '">SUPPLIER</th><th style="' + th + '">IAR NUMBER</th><th style="' + th + '">REMARKS</th><th style="' + th + '">DATE<br>RETURNED TO<br>MMS</th></tr>' +
+      gs.map(function(x, i){ return '<tr><td style="' + td + ';text-align:center">' + (i + 1) + '</td><td style="' + td + ';text-align:center">' + esc(x.po) + '</td><td style="' + td + '">' + esc(x.supplier || '') + '</td>' +
+        '<td style="' + td + ';text-align:center">' + esc(x.iar || '—') + '</td><td style="' + td + ';text-align:center"><select id="ptTrRm' + i + '" style="font-size:11px;border:1px dashed #aaa;background:#fff;padding:1px 2px">' +
+        '<option' + (x.remarks === 'COMPLETE' ? ' selected' : '') + '>COMPLETE</option><option' + (x.remarks === 'PARTIAL' ? ' selected' : '') + '>PARTIAL</option></select></td><td style="' + td + '"></td></tr>'; }).join('') +
+      '</table>' +
+      '<div style="display:flex;justify-content:space-between;margin-top:30px;padding:0 20px;font-size:11px"><div>PREPARED BY:<br><span style="display:inline-block;margin-top:18px;border-bottom:1px solid #000;padding:0 2px">' + by + '</span></div>' +
+        '<div style="width:40%">RECEIVED BY:<br><span style="display:inline-block;border-bottom:1px solid #000;min-width:140px;margin-top:16px">&nbsp;</span><br><br>DATE:</div></div>' +
+    '</div></div>' +
+    '<p class="pt-note">The dashed boxes can be changed. Clicking <b>Print Transmittal</b> saves the date transmitted on the ' + a.length + ' IAR(s) (status ACCTG FOR RECORDING), then prints.</p>' +
+    '<div class="pt-mfoot"><button class="pt-btn pt-gray" onclick="ptCloseModal()">Cancel</button> <button class="pt-btn pt-purple" id="ptTrGo" onclick="ptTrGo()">🖨 Print Transmittal</button></div>';
   document.getElementById('ptModal').classList.remove('pt-hidden');
 }
 var PT_TR_GROUPS = [];
