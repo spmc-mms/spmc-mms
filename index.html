@@ -9960,9 +9960,9 @@ var DOC_TYPES = [
 function docTypesFor(){ return DOC_TYPES.filter(function(t){ return t.group !== 'Catering' || !ME.unit || myUnitList().indexOf('CATERING') !== -1; }); }
 var DOC_EFFECT = { EXTENSION: 'Its new delivery date becomes the SOP deadline.', WAIVE: 'The PO gets no penalties on the SOP.', BANK_GUARANTEE: 'The 1% retention is waived on the SOP.',
   CHANGE_BRAND: 'For record only.', STAGGERED: 'For record only.', TCFG: 'For record only.', AFFIDAVIT: 'For record only.',
-  CANCELLATION: 'For record only (notice of cancellation).', OTHER_LETTER: 'For record only — type what the letter is about in the Note.',
+  CANCELLATION: 'Pick the PO, then type the qty cancelled per item — it is taken off the PO balance (deleting the letter gives it back).', OTHER_LETTER: 'For record only — type what the letter is about in the Note.',
   ATTENDANCE: 'CATERING only — for record; shows on the PO Trail of its PO.', DR: 'CATERING only — for record; shows on the PO Trail of its PO.' };
-var DOC_ROWS = [], DOC_TAB = 'ALL', DOC_EDIT = null, DOC_POS = [], DOC_SUP = [], DOC_UNIT = '';
+var DOC_ROWS = [], DOC_TAB = 'ALL', DOC_EDIT = null, DOC_POS = [], DOC_SUP = [], DOC_UNIT = '', DOC_CX = {}, DOC_CXL = [], DOC_CXPO = '';
 function docType(c){ return DOC_TYPES.filter(function(t){ return t.code === c; })[0] || { code: c, icon: '📄', label: c, short: c, color: '#555', bg: '#eee' }; }
 function docMsg(kind, html){ var b = document.getElementById('docMsg'); if (!b) return; b.className = 'ap-msg ' + (kind || ''); b.innerHTML = html || ''; if (html) window.scrollTo(0, 0); }
 async function docInit(){ await docLoad(); docRender(); }
@@ -9976,6 +9976,9 @@ async function docLoad(){
     DOC_ROWS = res[0]; DOC_POS = res[1]; DOC_SUP = res[2].map(function(x){ return x.supplier_name; });
     SOP_DOCS = DOC_ROWS;
   } catch(e){ docMsg('err', '⚠ ' + esc(errText(e)) + ' — has update 19 been run in Supabase?'); }
+  // qty cancelled by each Cancellation Letter (update 108)
+  try { DOC_CX = {}; (await fetchAll(function(){ return sb.from('po_doc_cancel_lines').select('id,doc_id,po_line_id,item_code,qty').order('id'); }))
+          .forEach(function(c){ (DOC_CX[c.doc_id] = DOC_CX[c.doc_id] || []).push(c); }); } catch(e3){ DOC_CX = {}; }
 }
 function docVisible(){ return DOC_ROWS.filter(function(r){ return !DOC_UNIT || r.unit === DOC_UNIT; }); }
 function docRender(){
@@ -10000,7 +10003,7 @@ function docRender(){
       '<div class="ap-f"><label>Supplier</label><input type="text" id="docSup" list="docSupDl" value="' + esc(e.supplier || '') + '"/></div>' +
       '<div class="ap-f" id="docDlBox"' + (formType === 'EXTENSION' ? '' : ' style="display:none"') + '><label>New delivery date (approved)</label><input type="date" id="docNewDl" value="' + esc(e.new_deadline || '') + '"/></div>' +
       '<div class="ap-f" style="grid-column:span 2"><label>Note (optional)</label><input type="text" id="docNote" value="' + esc(e.note || '') + '" placeholder="e.g. brand changed from X to Y, reference no., etc."/></div>' +
-      '</div><div class="sx-hint" id="docEffect">' + esc(DOC_EFFECT[formType] || '') + '</div>' +
+      '</div><div class="sx-hint" id="docEffect">' + esc(DOC_EFFECT[formType] || '') + '</div><div id="docCxBox"></div>' +
       '<div class="sx-actions"><button class="sx-btn green" onclick="docSave()">💾 ' + (e.id ? 'Save changes' : 'Add document') + '</button>' +
       (e.id ? '<button class="sx-btn gray" onclick="DOC_EDIT=null;docRender()">Cancel</button>' : '') + '</div></div>' : '') +
     '<div class="sx-card"><div class="sx-h">' + (t ? t.icon + ' ' + esc(t.label) : '📁 All documents') +
@@ -10009,18 +10012,46 @@ function docRender(){
       '<div class="ap-scroll"><table class="ap-tbl"><thead><tr><th>Date Received</th><th>Document</th><th>Unit</th><th>PO Number</th><th>Supplier</th><th>Remarks</th><th>Details</th><th></th></tr></thead><tbody id="docB"></tbody></table></div>' +
       '<p class="sx-hint">Remarks are automatic: <b>NO PO YET</b> → <b>WITH MATCH PO</b> → <b>USED</b> (the PO already has an SOP).</p></div>';
   docRows();
+  DOC_CXPO = ''; docCxLoad();
 }
+// ── Cancellation Letter (NOC): the PO's items with a balance → qty to cancel per item ──
+async function docCxLoad(){
+  var box = document.getElementById('docCxBox'); if (!box) return;
+  var po = (apVal('docPo') || '').trim().toUpperCase(), hit = DOC_POS.filter(function(p){ return p.po_number.toUpperCase() === po; })[0];
+  if (apVal('docType') !== 'CANCELLATION'){ box.innerHTML = ''; DOC_CXPO = ''; return; }
+  if (!hit){ box.innerHTML = '<div class="sx-hint" style="color:#922b21">✂ Pick the PO to show its items with a balance.</div>'; DOC_CXPO = ''; return; }
+  if (DOC_CXPO === hit.po_number) return;
+  DOC_CXPO = hit.po_number; box.innerHTML = '<div class="ap-empty">Loading the items of ' + esc(hit.po_number) + '…</div>';
+  try { DOC_CXL = await fetchAll(function(){ return sb.from('v_po_lines').select('po_line_id,item_code,description,unit,qty_ordered,qty_delivered,qty_cancelled,balance').eq('po_number', hit.po_number).order('po_line_id'); }); }
+  catch(e){ box.innerHTML = '<div class="ap-msg err" style="display:block">' + esc(errText(e)) + '</div>'; return; }
+  var mine = {}; ((DOC_EDIT && DOC_EDIT.po_number && DOC_EDIT.po_number.toUpperCase() === hit.po_number.toUpperCase() && DOC_CX[DOC_EDIT.id]) || []).forEach(function(c){ mine[c.po_line_id] = Number(c.qty); });
+  // the balance this letter can cancel = the balance now + what this letter already cancelled
+  var rows = DOC_CXL.map(function(l){ l.can = Number(l.balance) + (mine[l.po_line_id] || 0); l.mine = mine[l.po_line_id] || ''; return l; }).filter(function(l){ return l.can > 0; });
+  box.innerHTML = '<div style="margin-top:10px;border:1px solid #f1c6c2;border-radius:10px;padding:12px;background:#fdf6f5">' +
+    '<div style="font-weight:800;color:#922b21;margin-bottom:6px">✂ Items of PO ' + esc(hit.po_number) + ' with a balance — type the qty cancelled per the letter</div>' +
+    (rows.length ? '<div class="ap-scroll" style="max-height:360px"><table class="ap-tbl"><thead><tr><th>Item Code</th><th>Description</th><th>Unit</th><th style="text-align:right">Ordered</th><th style="text-align:right">Delivered</th><th style="text-align:right">Cancelled before</th><th style="text-align:right">Balance</th><th style="width:130px">Qty to cancel</th><th></th></tr></thead><tbody>' +
+      rows.map(function(l){ return '<tr><td>' + esc(String(l.item_code).indexOf('AUTO-') === 0 ? '—' : l.item_code) + '</td><td>' + esc(l.description || '') + '</td><td>' + esc(l.unit || '') + '</td>' +
+        '<td style="text-align:right">' + esc(l.qty_ordered) + '</td><td style="text-align:right">' + esc(l.qty_delivered) + '</td><td style="text-align:right">' + esc(Number(l.qty_cancelled) - (Number(l.mine) || 0)) + '</td>' +
+        '<td style="text-align:right"><b>' + esc(l.can) + '</b></td><td><input type="number" min="0" step="any" max="' + l.can + '" data-cx="' + l.po_line_id + '" value="' + esc(l.mine) + '" placeholder="0" style="width:110px"/></td>' +
+        '<td><button class="sx-btn gray sm" type="button" title="Cancel the whole balance" onclick="this.closest(\'tr\').querySelector(\'input\').value=\'' + l.can + '\'">All</button></td></tr>'; }).join('') + '</tbody></table></div>' +
+      '<div class="sx-hint">Saving the letter takes these quantities off the PO balance (Balance = Ordered − Delivered − Cancelled). Leave blank or 0 for items not cancelled.</div>'
+      : '<div class="ap-empty">This PO has no item with a balance left.</div>') + '</div>';
+}
+function docCxLines(){ return Array.prototype.map.call(document.querySelectorAll('#docCxBox input[data-cx]'), function(i){ return { po_line_id: Number(i.dataset.cx), qty: i.value }; })
+  .filter(function(x){ return Number(x.qty) > 0; }); }
 function docTab(c){ DOC_TAB = c; DOC_EDIT = null; docRender(); }
 function docTypeChanged(){
   var c = apVal('docType'), b = document.getElementById('docDlBox'); if (b) b.style.display = c === 'EXTENSION' ? '' : 'none';
   var f = document.querySelector('.dc-form'); if (f) f.style.setProperty('--c', docType(c).color);
   var ef = document.getElementById('docEffect'); if (ef) ef.textContent = DOC_EFFECT[c] || '';
   var u = document.getElementById('docUnit'); if (u && !u.disabled && docType(c).group === 'Catering') u.value = 'CATERING';
+  DOC_CXPO = ''; docCxLoad();
 }
 function docPoPicked(){
   var po = apVal('docPo').toUpperCase(), hit = DOC_POS.filter(function(p){ return p.po_number.toUpperCase() === po; })[0];
   if (hit && !apVal('docSup')) document.getElementById('docSup').value = hit.supplier;
   if (hit && hit.category){ var u = document.getElementById('docUnit'); if (u) u.value = hit.category; }
+  docCxLoad();
 }
 function docRows(){
   var q = apVal('docQ').toLowerCase();
@@ -10029,7 +10060,8 @@ function docRows(){
   document.getElementById('docB').innerHTML = rows.length ? rows.map(function(r){ var t = docType(r.doc_type);
     return '<tr><td>' + esc(toMDY(r.date_received)) + '</td><td><span class="sx-chip" style="background:' + t.bg + ';color:' + t.color + '">' + t.icon + ' ' + esc(t.short) + '</span></td><td class="dc-unit">' + esc(r.unit || '—') + '</td>' +
       '<td><b>' + esc(r.po_number || '—') + '</b></td><td>' + esc(r.supplier) + '</td><td><span class="' + (rc[r.remarks] || 'dc-r') + '">' + esc(r.remarks) + '</span>' + (r.sop_id ? ' <span class="ap-ro">' + esc(r.sop_id) + '</span>' : '') + '</td>' +
-      '<td>' + (r.new_deadline ? '⏳ new deadline <b>' + esc(toMDY(r.new_deadline)) + '</b>' + (r.note ? '<br>' : '') : '') + esc(r.note || '') + '</td>' +
+      '<td>' + (r.new_deadline ? '⏳ new deadline <b>' + esc(toMDY(r.new_deadline)) + '</b>' + (r.note ? '<br>' : '') : '') + esc(r.note || '') +
+        (DOC_CX[r.id] ? '<div style="color:#922b21;font-size:.78rem;margin-top:2px">✂ cancelled: ' + esc(DOC_CX[r.id].map(function(c){ return c.item_code + ' × ' + Number(c.qty); }).join(', ')) + '</div>' : '') + '</td>' +
       '<td style="white-space:nowrap">' + (CAN_EDIT ? '<button class="sx-btn blue sm" onclick="docEdit(' + r.id + ')">✎</button> <button class="sx-btn red sm" onclick="docDel(' + r.id + ')">🗑</button>' : '') + '</td></tr>';
   }).join('') : '<tr><td colspan="8" class="ap-empty">No documents here yet.</td></tr>';
 }
@@ -10037,12 +10069,23 @@ function docEdit(id){ DOC_EDIT = DOC_ROWS.filter(function(r){ return r.id === id
 async function docSave(){
   var p = { id: DOC_EDIT ? DOC_EDIT.id : null, unit: u1() || apVal('docUnit'), doc_type: apVal('docType'), date_received: apVal('docDate'), po_number: apVal('docPo'), supplier: apVal('docSup'),
     new_deadline: apVal('docNewDl'), note: apVal('docNote') };
+  var cx = p.doc_type === 'CANCELLATION' ? docCxLines() : [], hadCx = !!(DOC_EDIT && DOC_CX[DOC_EDIT.id]);
+  if (p.doc_type === 'CANCELLATION' && cx.length){
+    var bad = cx.filter(function(x){ var l = DOC_CXL.filter(function(y){ return y.po_line_id === x.po_line_id; })[0]; return !l || Number(x.qty) > l.can; });
+    if (bad.length){ docMsg('err', '✂ The qty to cancel is more than the balance — check the items.'); return; }
+  }
   var r = await sb.rpc('save_po_document', { p: p });
   if (r.error){ docMsg('err', esc(errText(r.error))); return; }
-  DOC_EDIT = null; await docLoad(); docRender(); docMsg('ok', '✅ ' + esc(docType(p.doc_type).label) + ' saved.');
+  var extra = '';
+  if (cx.length || hadCx){
+    var c2 = await sb.rpc('po_doc_cancel_set', { p_doc: r.data.id, p_lines: cx });
+    if (c2.error){ DOC_EDIT = null; await docLoad(); docRender(); docMsg('err', '⚠ The letter was saved, but the qty was not cancelled: ' + esc(errText(c2.error)) + (/po_doc_cancel_set/.test(errText(c2.error)) ? ' — run update 108 in Supabase.' : '') + ' Open the letter (✎) to try again.'); return; }
+    extra = cx.length ? ' ✂ ' + cx.length + ' item(s) cancelled from PO ' + esc(p.po_number) + ' — its balance is updated.' : ' The cancelled qty was given back to the PO.';
+  }
+  DOC_EDIT = null; await docLoad(); docRender(); docMsg('ok', '✅ ' + esc(docType(p.doc_type).label) + ' saved.' + extra);
 }
 async function docDel(id){
-  if (!confirm('Delete this document record?')) return;
+  if (!confirm('Delete this document record?' + (DOC_CX[id] ? '\n\nThe qty this letter cancelled goes back to the PO balance.' : ''))) return;
   var r = await sb.rpc('save_po_document', { p: { id: id, delete: true } });
   if (r.error){ docMsg('err', esc(errText(r.error))); return; }
   await docLoad(); docRender(); docMsg('ok', '✅ Deleted.');
