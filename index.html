@@ -1887,14 +1887,14 @@ async function pcLoadPeriods(keep){
     var r = await sb.from('rpci_periods').select('*').order('as_of', { ascending: false }).order('unit');
     if (r.error) throw r.error;
     var us = myUnits();
-    PC.periods = (r.data || []).filter(function(p){ return ME.role === 'Accounting' || !us || us.indexOf(p.unit) !== -1; });
+    PC.periods = (r.data || []).filter(function(p){ return ME.role === 'Accounting' || !us || p.unit === 'ALL UNITS' || us.indexOf(p.unit) !== -1; });   // ALL UNITS = one count for everyone
   } catch(e){ pcMsg('err', '❌ ' + esc(errText(e)) + ' — was update 97 run in Supabase?'); PC.periods = []; }
   var sel = document.getElementById('pcPer'), cur = keep || PC.wantPer || (PC.per && PC.per.id); PC.wantPer = null;
   sel.innerHTML = PC.periods.length ? PC.periods.map(function(p){
       return '<option value="' + p.id + '">' + esc(pcSemName(p)) + ' — ' + esc(p.unit) + (p.status === 'POSTED' ? ' (POSTED)' : '') + '</option>';
     }).join('') : '<option value="">— no count yet —</option>';
   if (cur && PC.periods.some(function(p){ return p.id == cur; })) sel.value = cur;
-  else { var mine = PC.periods.find(function(p){ return p.unit === u1(); }); if (mine) sel.value = mine.id; }
+  else { var mine = PC.periods.find(function(p){ return p.unit === 'ALL UNITS' && p.status === 'OPEN'; }) || PC.periods.find(function(p){ return p.unit === u1(); }); if (mine) sel.value = mine.id; }
   document.getElementById('pcNewBtn').style.display = pcIsMgr() ? '' : 'none';
   document.getElementById('pcEditBtn').style.display = pcIsMgr() && PC.periods.length ? '' : 'none';
   pcPickPeriod();
@@ -1971,7 +1971,7 @@ function pcPeriodForm(isNew){
   if (!isNew && !PC.per) return;
   var us = myUnits() || STOCK_UNITS;
   var now = new Date(), y = p.year || now.getFullYear(), sem = p.semester || (now.getMonth() < 6 ? 1 : 2);
-  var unitSel = isNew && !add ? '<div class="ap-f"><label>Unit</label><select id="pcFUnit"><option value="ALL">All my units (' + esc(us.join(', ')) + ')</option>' + apOpt(us) + '</select></div>'
+  var unitSel = isNew && !add ? '<div class="ap-f"><label>Unit</label><select id="pcFUnit"><option value="ALL">ALL UNITS — one count for every unit (recommended)</option>' + apOpt(us) + '</select></div>'
                       : apField('Unit', 'pcFUnit', p.unit, { ro: true });
   var locs = (AP_LISTS ? AP_LISTS.loc : []).map(function(l){ return l.location; }).sort();
   var inCount = add ? (PC.locs || []).map(function(l){ return l.location; }) : [];
