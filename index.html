@@ -7427,6 +7427,14 @@ function apVal(id){ var el = document.getElementById(id); return el ? String(el.
 function apNum(v){ var n = Number(v); return isNaN(n) ? 0 : n; }
 function apOpt(list, sel){ return list.map(function(v){ return '<option' + (v === sel ? ' selected' : '') + '>' + esc(v) + '</option>'; }).join(''); }
 function apDl(id, vals){ return '<datalist id="' + id + '">' + vals.map(function(v){ return '<option value="' + esc(v) + '"></option>'; }).join('') + '</datalist>'; }
+// fund picker (update 113): the funds of the system + the one saved if it is written another way
+function apFundSel(label, id, val){
+  var fs = PO_FUNDS.concat(['Business Related Funds (06)']), v = String(val || '').trim();
+  var canon = !v ? '' : pcIsNscm(v) ? 'Trust Fund - NSCM (07)' : (fs.filter(function(f){ var m = f.match(/\((\d+)\)/), n = v.match(/\((\d+)\)/); return f.toUpperCase() === v.toUpperCase() || (m && n && +m[1] === +n[1] && !pcIsNscm(f)); })[0] || '');
+  return '<div class="ap-f"><label>' + esc(label) + '</label><select id="' + id + '"><option value="">— no fund —</option>' +
+    fs.map(function(f){ return '<option' + (f === canon ? ' selected' : '') + '>' + esc(f) + '</option>'; }).join('') +
+    (v && !canon ? '<option selected value="' + esc(v) + '">' + esc(v) + ' (as saved)</option>' : '') + '</select></div>';
+}
 function apField(label, id, val, opt){
   opt = opt || {};
   return '<div class="ap-f"><label>' + esc(label) + '</label><input type="' + (opt.type || 'text') + '" id="' + id + '" value="' + esc(val == null ? '' : val) + '"' +
@@ -7608,7 +7616,7 @@ function apPoRender(){
       '<div class="ap-f"><label>Date PO Received by Supplier</label><input type="date" id="apPoSrd" value="' + esc(h.supplier_received_date || '') + '" onchange="apPoDueCalc()" oninput="apPoDueCalc()"/></div>' +
       '<div class="ap-f"><label>Terms</label><select id="apPoTerms" onchange="poOptPicked(this,\'TERMS\');apPoDueCalc()">' + poOptHtml('TERMS', h.terms_days == null ? '' : String(h.terms_days), '—') + '</select></div>' +
       apField('Due Date (auto when Terms + Date Received are set)', 'apPoDue', h.due_date, { type: 'date' }) +
-      apField('Fund', 'apPoFund', h.fund_cluster) +
+      apFundSel('Fund', 'apPoFund', h.fund_cluster) +
       '<div class="ap-f"><label>Mode of Procurement</label><select id="apPoMode" onchange="poOptPicked(this,\'MODE\')">' + poOptHtml('MODE', h.mode_of_procurement || '', '—') + '</select></div>' +
       '<div class="ap-f"><label>PO Location / Stage</label><select id="apPoStage">' + apOpt(PO_LOCS.indexOf(h.stage) === -1 && h.stage ? [h.stage].concat(PO_LOCS) : PO_LOCS, h.stage || 'RACK') + '</select></div>' +
       apField(poAreaUnit(h.category) ? 'Area of Assignment' : 'End User', 'apPoEu', h.end_user, { list: 'apEuDl' }) +
@@ -7836,7 +7844,7 @@ function apRcvRender(){
       (h.category ? ' <span class="ap-tag">' + esc(h.category) + '</span>' : '') + '</div>' +
     '<div class="ap-grid">' + apField('Date Received', 'apRcDate', h.date_received, { type: 'date' }) + apField('Supplier', 'apRcSup', h.supplier, { list: 'apSupDl' }) +
       apField('Invoice No.', 'apRcInv', h.invoice_no) + apField('Invoice Date', 'apRcInvD', h.invoice_date, { type: 'date' }) +
-      apField('Fund Cluster', 'apRcFund', h.fund_cluster) + apField('Requisitioning Office', 'apRcReq', h.req_office) +
+      apFundSel('Fund Cluster', 'apRcFund', h.fund_cluster) + apField('Requisitioning Office', 'apRcReq', h.req_office) +
       apField('Responsibility Code', 'apRcResp', h.resp_code) + apField('Location', 'apRcLoc', h.location, { ro: true }) +
       (h.receipt_type === 'PO' ? apField('IAR No.', 'apRcIar', h.iar_no || '') : '') + '</div>' +
     '<p class="ap-hint">To move stock to another location, use the 🔁 Transfer of Item tab.</p>' +
