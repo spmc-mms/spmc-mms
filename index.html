@@ -2986,7 +2986,7 @@ var PC_FMT_KEYS = [['rpci_header', 'Header lines (one per line)', 4], ['rpci_fun
   ['rpci_sum_spmc', 'Summary header — SPMC', 2], ['rpci_sum_nscm', 'Summary header — NSCM', 2], ['rpci_nscm_title', 'NSCM RPCI — type of inventory', 1]];
 function pcFmt(k){ var v = PC.sig && PC.sig[k]; return v != null && String(v).trim() !== '' ? String(v) : (PC_FMT_DEF[k] || ''); }
 function pcKV(k){ var o = {}; pcFmt(k).split(/\n/).forEach(function(l){ var i = l.indexOf('='); if (i > 0) o[l.slice(0, i).trim().toUpperCase()] = l.slice(i + 1).trim(); }); return o; }
-function pcFundLong(f, semi){ var m = pcKV('rpci_fund_names'), k = String(f || '').toUpperCase(); return (semi && m[k + ' SEMI']) || m[k] || f; }
+function pcFundLong(f, semi){ var m = pcKV('rpci_fund_names'), k = pcIsNscm(f) ? 'NSCM' : String(f || '').toUpperCase(); return (semi && m[k + ' SEMI']) || m[k] || f; }
 function pcType(code){ return PC_TYPES.filter(function(t){ return t.code === code; })[0] || PC_TYPES[6]; }
 function pcTypeOf(x){
   var c = String(x.item_code || '').toUpperCase().replace(/^\?/, ''), ov = pcKV('rpci_type_items');
@@ -2997,8 +2997,8 @@ function pcTypeOf(x){
   return best || pcType('OTHER');
 }
 function pcRepAcc(x){ return /NOT IN MMS/.test(x.remarks || '') && !x.article; }
-function pcFundSel(id, fn){ var fs = (PC.funds && PC.funds.length) ? PC.funds : PO_FUNDS.concat(['Business Related Funds (06)', 'NSCM']);
-  return '<div class="ap-f" style="min-width:240px"><label>Fund</label><select id="' + id + '" onchange="' + fn + '()">' + fs.map(function(f){ return '<option value="' + esc(f) + '"' + (f === PC.fund ? ' selected' : '') + '>' + esc(f === 'NSCM' ? 'NSCM — Newborn Screening Mindanao' : f) + '</option>'; }).join('') + '</select></div>'; }
+function pcFundSel(id, fn){ var fs = (PC.funds && PC.funds.length) ? PC.funds : PO_FUNDS.concat(['Business Related Funds (06)']);
+  return '<div class="ap-f" style="min-width:240px"><label>Fund</label><select id="' + id + '" onchange="' + fn + '()">' + fs.map(function(f){ return '<option value="' + esc(f) + '"' + (f === PC.fund ? ' selected' : '') + '>' + esc(pcIsNscm(f) ? f + ' — Newborn Screening Mindanao' : f) + '</option>'; }).join('') + '</select></div>'; }
 async function pcLoadFunds(){ try { var r = await sb.rpc('rpci_funds', { p_period: PC.per.id }); if (r.error) throw r.error; PC.funds = (r.data || []).map(function(x){ return x.fund; }); } catch(e){ PC.funds = null; }
   if (PC.funds && PC.funds.length && PC.funds.indexOf(PC.fund) === -1) PC.fund = PC.funds[0]; }
 async function pcRpci(){
@@ -3043,7 +3043,7 @@ function pcTC(x){ return Math.round(Number(x.count_qty || 0) * Number(x.unit_val
 function pcRepGroups(rows){ var g = {}; rows.forEach(function(x){ var t = pcTypeOf(x); (g[t.code] = g[t.code] || []).push(x); });
   return PC_TYPES.filter(function(t){ return g[t.code]; }).map(function(t){ return { t: t, rows: g[t.code].slice().sort(function(a, b){ return String(a.description || '').localeCompare(String(b.description || '')) || String(a.item_code).localeCompare(String(b.item_code)); }) }; }); }
 function pcRepCatFill(){ var sel = document.getElementById('pcRpciCat'); if (!sel) return; var cur = sel.value, gs = pcRepGroups(PC.rep || []);
-  var nscm = PC.fund === 'NSCM';
+  var nscm = pcIsNscm(PC.fund);
   sel.innerHTML = '<option value="">' + (nscm ? 'NSCM — RPCI + RPCSEP (all types)' : 'All types — ' + gs.length + ' report(s)') + '</option>' + (nscm ? '' : gs.map(function(g){ return '<option value="' + g.t.code + '"' + (g.t.code === cur ? ' selected' : '') + '>' + esc(g.t.file) + ' (' + g.rows.length + ')</option>'; }).join('')); }
 function pcWpExcel(){
   if (!PC.rep) return;
@@ -3138,7 +3138,7 @@ function pcOpenPrint(title, body){
 function pcPrintRpci(){
   if (!PC.rep) return;
   var want = (document.getElementById('pcRpciCat') || {}).value || '', gs = pcRepGroups(PC.rep), body = '';
-  if (PC.fund === 'NSCM'){
+  if (pcIsNscm(PC.fund)){
     var ord = ['MEDICAL', 'OFFICE', 'OTHER', 'DRUGS', 'FOOD', 'ACC', 'NONACC'], oi = function(g){ var i = ord.indexOf(g.t.code); return i < 0 ? 99 : i; };
     var sup = gs.filter(function(g){ return g.t.kind === 'RPCI'; }).sort(function(a, b){ return oi(a) - oi(b); }), sep = gs.filter(function(g){ return g.t.kind === 'SEP'; });
     if (sup.length) body += pcRpciDoc({ semi: false, title: pcFmt('rpci_nscm_title'), fundLabel: pcFundLong('NSCM'), groups: sup, sections: true, sign: true });
@@ -3149,7 +3149,7 @@ function pcPrintRpci(){
   }
   if (!body){ pcMsg('err', 'Nothing to print for this fund / type.'); return; }
   var fn = (PC.fund.match(/\((\d+)\)/) || [])[1]; fn = fn ? ('0' + fn).slice(-2) : PC.fund;
-  pcOpenPrint((PC.fund === 'NSCM' ? 'RPCI NSCM Newborn' : 'RPCI - ' + (want ? pcType(want).file : 'all types') + ' ' + fn) + ' - ' + pcAsAt(PC.per.as_of), body);
+  pcOpenPrint((pcIsNscm(PC.fund) ? 'RPCI NSCM Newborn' : 'RPCI - ' + (want ? pcType(want).file : 'all types') + ' ' + fn) + ' - ' + pcAsAt(PC.per.as_of), body);
 }
 // Summary Report of Inventory of Hospital Supplies and Semi-Expendables (SPMC: per fund; NSCM: one column)
 async function pcPrintSummary(){
@@ -3161,7 +3161,7 @@ async function pcPrintSummary(){
   catch(e){ w.close(); pcMsg('err', '❌ ' + esc(errText(e))); return; }
   var S = function(k){ return esc(PC.sig[k] || ''); };
   var val = function(f, code){ return (data[f] || []).filter(function(x){ return pcTypeOf(x).code === code; }).reduce(function(a, x){ return a + pcTC(x); }, 0); };
-  var cols = PC_FUND_ORDER.concat(funds.filter(function(f){ return f !== 'NSCM' && PC_FUND_ORDER.indexOf(f) === -1; }));
+  var cols = PC_FUND_ORDER.concat(funds.filter(function(f){ return !pcIsNscm(f) && PC_FUND_ORDER.indexOf(f) === -1; }));
   var head2 = function(k){ var l = pcFmt(k).split(/\n/); return '<div style="text-align:center;font-weight:700;font-size:13px">' + esc(l[0] || '') + '</div><div style="text-align:center;font-size:10px">' + esc(l.slice(1).join(' ')) + '</div>' +
     '<div style="text-align:center;font-weight:700;font-size:13px;margin-top:14px">Summary Report of Inventory of Hospital Supplies and Semi-Expendables</div><div style="text-align:center;font-size:10px;margin-bottom:12px">As of ' + esc(pcAsOf(PC.per.as_of)) + '</div>'; };
   var who = function(n, pos, extra){ return '<div class="sg"><div class="nm">' + (n || '&nbsp;') + '</div><div>' + (pos || '') + '</div>' + (extra ? '<div class="b">' + extra + '</div>' : '') + '</div>'; };
@@ -3174,8 +3174,9 @@ async function pcPrintSummary(){
       return '<tr><td>' + esc(t.sum) + '</td>' + tds + '<td class="n b">' + pcAcc(rt, 2) + '</td></tr>'; }).join('') +
     '<tr class="b"><td style="text-align:center">GRAND TOTAL</td>' + gt.map(function(v){ return '<td class="n" style="border-bottom:3px double #000">' + pcAcc(v, 2) + '</td>'; }).join('') + '<td class="n" style="border-bottom:3px double #000">' + pcAcc(all, 2) + '</td></tr></table>' + sign + '</div>';
   var nscm = '';
-  if (data.NSCM && data.NSCM.length){
-    var nt = 0, rows = PC_TYPES.map(function(t){ var v = val('NSCM', t.code); nt += v; return v ? '<tr><td>' + esc(t.sum) + '</td><td class="n">' + pcAcc(v, 2) + '</td></tr>' : ''; }).join('');
+  var NF = funds.filter(pcIsNscm)[0];
+  if (NF && data[NF] && data[NF].length){
+    var nt = 0, rows = PC_TYPES.map(function(t){ var v = val(NF, t.code); nt += v; return v ? '<tr><td>' + esc(t.sum) + '</td><td class="n">' + pcAcc(v, 2) + '</td></tr>' : ''; }).join('');
     nscm = '<div class="pg" style="height:auto;page-break-before:always">' + head2('rpci_sum_nscm') + '<table class="s" style="width:70%;margin:0 auto"><tr><th>Classification of Accounts</th><th>Physical Inventory Count</th></tr>' + rows +
       '<tr class="b"><td style="text-align:center">GRAND TOTAL</td><td class="n" style="border-bottom:3px double #000">' + pcAcc(nt, 2) + '</td></tr></table>' + sign + '</div>';
   }
@@ -5185,7 +5186,8 @@ function unitItemOk(cat, c, code){
   if (cat === 'NSCM') return c === 'NSCM' || !!UNIT_ITEMS['NSCM|' + code];
   return (cat === 'EQUIPMENT' || cat === 'HARDWARE') ? c === cat : c !== 'NSCM';
 }
-var PO_FUNDS = ['Regular Agency Fund (01)','Internal Generated Fund (5)','Trust Fund (07)'];
+var PO_FUNDS = ['Regular Agency Fund (01)','Internal Generated Fund (5)','Trust Fund (07)','Trust Fund - NSCM (07)'];   // update 113: NSCM fund
+function pcIsNscm(f){ return /NSCM|NEWBORN/i.test(String(f || '')); }
 var PO_MODES = ['Public Bidding','Agency to Agency','Direct Contracting','Negotiated Procurement','Small Value Procurement','Emergency Purchase',
   'Public Bidding 1st','Public Bidding 1st Full','Public Bidding 2nd','Public Bidding 2nd Full',
   'Public Bidding 3rd','Public Bidding 3rd Full','Public Bidding 4th','Public Bidding 4th Full'];
