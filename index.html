@@ -2018,7 +2018,7 @@ function pcPeriodSave(id){
     locsSel = Array.prototype.map.call(document.querySelectorAll('.pcFLoc:checked:not(:disabled)'), function(c){ return c.value; });
     if (!locsSel.length){ pcMsg('err', 'Tick the location(s) — or pick "All locations with stock".'); return; }
   }
-  var p = { id: id, unit: document.getElementById('pcFUnit').value, semester: document.getElementById('pcFSem').value, year: document.getElementById('pcFYear').value, locations: locsSel,
+  var p = { id: id, unit: document.getElementById('pcFUnit').value, semester: document.getElementById('pcFSem').value, year: document.getElementById('pcFYear').value, locations: locsSel || [],   // [] = all locations with stock (null broke the save)
             precount_date: document.getElementById('pcFPre').value,
             day1: document.getElementById('pcFD1').value, day2: document.getElementById('pcFD2').value,
             day3: document.getElementById('pcFD3').value, day4: document.getElementById('pcFD4').value };
