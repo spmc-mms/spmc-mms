@@ -3085,19 +3085,31 @@ function pcRpciDoc(o){
       '<td style="width:30%">Approved by:' + who(S('rpci_app_name') || '&nbsp;', S('rpci_app_pos') || 'Signature over Printed Name of Head of Agency/Entity or Authorized Representative') + '</td>' +
       '<td style="width:28%">Verified by:' + who(S('rpci_ver_name') || '&nbsp;', S('rpci_ver_pos') || 'Signature over Printed Name of COA Representative') + '</td></tr></table>';
   }
-  // paginate: usable 7.05in a page; page 1 loses 2.45in to the header; each page has the column header (0.5in)
-  var pages = [], cur = [], room = 7.1 - 2.3 - 0.45;
-  items.forEach(function(it){ if (it.h > room && cur.length){ pages.push(cur); cur = []; room = 7.1 - 0.45; } cur.push(it.html); room -= it.h; });
-  if (o.sign && room < 1.35 && cur.length){ pages.push(cur); cur = []; }
-  pages.push(cur);
-  var n = pages.length;
-  return pages.map(function(rows, i){
-    return '<div class="pg">' + (i === 0 ? top : '') + (rows.length ? '<table class="g"><colgroup>' + [9, 26, 6, 5.5, 7, 7, 7, 6, 8, 8.5, 10].map(function(w){ return '<col style="width:' + w + '%">'; }).join('') + '</colgroup><thead>' + thead + '</thead><tbody>' + rows.join('') + '</tbody></table>' : '') + (i === n - 1 ? sign : '') +
-      '<div class="ft"><span>' + esc(form[0] || '') + '</span><span>' + esc(form[1] || '') + '</span><span>' + esc(form[2] || '') + '&nbsp;&nbsp;&nbsp;&nbsp;Page ' + (i + 1) + ' of ' + n + '</span></div></div>';
-  }).join('');
+  // the print window lays the rows into pages by their real height (script PC_PAGINATE): page 1 has the header,
+  // every page the column header, the last page the signatures; footer "Page x of y" per report
+  var cols = '<colgroup>' + [9, 26, 6, 5.5, 7, 7, 7, 6, 8, 8.5, 10].map(function(w){ return '<col style="width:' + w + '%">'; }).join('') + '</colgroup>';
+  return '<div class="doc"><div class="d-top">' + top + '</div><template class="d-th">' + cols + '<thead>' + thead + '</thead></template>' +
+    '<table class="d-src"><tbody>' + items.map(function(it){ return it.html; }).join('') + '</tbody></table>' +
+    (sign ? '<div class="d-sign">' + sign + '</div>' : '') +
+    '<div class="d-ft" data-a="' + esc(form[0] || '') + '" data-b="' + esc(form[1] || '') + '" data-c="' + esc(form[2] || '') + '"></div></div>';
 }
-var PC_PRINT_CSS = '@page{size:13in 8.5in;margin:.35in .4in}body{font-family:Calibri,Carlito,Arial,Helvetica,sans-serif;font-size:10px;color:#000;margin:0}' +
-  '.pg{position:relative;height:7.78in;page-break-after:always;overflow:hidden}.pg:last-child{page-break-after:auto}' +
+var PC_PAGINATE = '<script>(function(){' +
+  'function pg(){var p=document.createElement("div");p.className="pg";var c=document.createElement("div");c.className="pc";p.appendChild(c);return p;}' +
+  'document.querySelectorAll(".doc").forEach(function(doc){' +
+    'var th=doc.querySelector(".d-th").innerHTML,rows=[].slice.call(doc.querySelectorAll(".d-src tr")),sign=doc.querySelector(".d-sign"),ft=doc.querySelector(".d-ft"),pages=[],cur,c,tb;' +
+    'function open(first,withTable){cur=pg();doc.parentNode.insertBefore(cur,doc);pages.push(cur);c=cur.firstChild;' +
+      'if(first)c.appendChild(doc.querySelector(".d-top"));tb=null;' +
+      'if(withTable){var t=document.createElement("table");t.className="g";t.innerHTML=th+"<tbody></tbody>";c.appendChild(t);tb=t.tBodies[0];}}' +
+    'function over(){return c.offsetHeight>cur.clientHeight-34;}' +
+    'open(true,true);' +
+    'rows.forEach(function(r){tb.appendChild(r);if(over()&&tb.rows.length>1){tb.removeChild(r);open(false,true);tb.appendChild(r);}});' +
+    'if(sign){c.appendChild(sign);if(over()){c.removeChild(sign);open(false,false);c.appendChild(sign);}}' +
+    'pages.forEach(function(p,i){var f=document.createElement("div");f.className="ft";' +
+      'f.innerHTML="<span>"+ft.dataset.a+"</span><span>"+ft.dataset.b+"</span><span>"+ft.dataset.c+"&nbsp;&nbsp;&nbsp;&nbsp;Page "+(i+1)+" of "+pages.length+"</span>";p.appendChild(f);});' +
+    'doc.parentNode.removeChild(doc);});' +
+  'setTimeout(function(){window.print();},300);})();<\/script>';
+var PC_RPCI_CSS = '@page{size:13in 8.5in;margin:.35in .4in}body{font-family:Calibri,Carlito,Arial,Helvetica,sans-serif;font-size:10px;color:#000;margin:0;width:12.2in}' +
+  '.pg{position:relative;height:7.72in;page-break-after:always;overflow:hidden}.pg:last-child{page-break-after:auto}.d-src,.d-th{display:none}' +
   '.ap66{text-align:right;font-style:italic;font-size:9px}.hd{text-align:center;font-size:11px;line-height:1.3}.b{font-weight:700}.ttl{text-align:center;font-weight:700;font-size:13px;margin-top:10px}' +
   '.ty{text-align:center;font-weight:700;font-size:11px;margin-top:4px}.sm{text-align:center;font-size:8.5px}.asat{text-align:center;font-weight:700;font-size:11px;margin-top:4px}' +
   '.fc{font-size:9px;margin-top:10px}.fw{font-size:11px;margin:10px 0 10px}' +
@@ -3110,8 +3122,8 @@ var PC_PRINT_CSS = '@page{size:13in 8.5in;margin:.35in .4in}body{font-family:Cal
   'table.s{width:100%;border-collapse:collapse;font-size:10px}table.s th,table.s td{border:1px solid #000;padding:2px 6px}table.s th{font-weight:700}table.s .n{text-align:right}';
 function pcOpenPrint(title, body){
   var w = window.open('', '_blank'); if (!w){ pcMsg('err', 'Please allow pop-ups for this site to print.'); return; }
-  w.document.open(); w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>' + PC_PRINT_CSS + '</style></head><body>' + body + '</body></html>');
-  w.document.close(); w.focus(); setTimeout(function(){ w.print(); }, 400);
+  w.document.open(); w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>' + PC_RPCI_CSS + '</style></head><body>' + body + PC_PAGINATE + '</body></html>');
+  w.document.close(); w.focus();
 }
 function pcPrintRpci(){
   if (!PC.rep) return;
@@ -3157,7 +3169,7 @@ async function pcPrintSummary(){
     nscm = '<div class="pg" style="height:auto;page-break-before:always">' + head2('rpci_sum_nscm') + '<table class="s" style="width:70%;margin:0 auto"><tr><th>Classification of Accounts</th><th>Physical Inventory Count</th></tr>' + rows +
       '<tr class="b"><td style="text-align:center">GRAND TOTAL</td><td class="n" style="border-bottom:3px double #000">' + pcAcc(nt, 2) + '</td></tr></table>' + sign + '</div>';
   }
-  w.document.open(); w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Summary Report of Inventory - ' + esc(pcAsAt(PC.per.as_of)) + '</title><style>' + PC_PRINT_CSS + '</style></head><body>' + spmc + nscm + '</body></html>');
+  w.document.open(); w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Summary Report of Inventory - ' + esc(pcAsAt(PC.per.as_of)) + '</title><style>' + PC_RPCI_CSS + '</style></head><body>' + spmc + nscm + '</body></html>');
   w.document.close(); w.focus(); setTimeout(function(){ w.print(); }, 400);
 }
 
