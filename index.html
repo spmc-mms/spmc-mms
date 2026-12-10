@@ -1714,6 +1714,8 @@ async function fetchAll(makeQuery){
   }
   return out;
 }
+// a set-returning RPC is cut at 1000 rows by Supabase — read it page by page (the functions have a fixed order by)
+function rpcAll(fn, args){ return fetchAll(function(){ return sb.rpc(fn, args); }); }
 function chunk(arr, n){ var out=[]; for(var i=0;i<arr.length;i+=n) out.push(arr.slice(i,i+n)); return out; }
 
 // ── LOGIN ───────────────────────────────────────────────────────────────────
@@ -2040,8 +2042,7 @@ function pcPeriodDel(){
 // ── data ─────────────────────────────────────────────────────────────────────
 async function pcLoadSheet(force){
   if (PC.sheet && !force) return PC.sheet;
-  var r = await sb.rpc('rpci_sheet', { p_period: PC.per.id }); if (r.error) throw r.error;
-  PC.sheet = r.data || []; return PC.sheet;
+  PC.sheet = await rpcAll('rpci_sheet', { p_period: PC.per.id }); return PC.sheet;
 }
 async function pcLoadCounts(force){
   if (PC.counts && !force) return PC.counts;
@@ -2084,7 +2085,7 @@ async function pcPre(){
 }
 // items in the count: include / exclude (excluded = resolve first by RIS / PO)
 async function pcItemsLoad(){
-  try { var r = await sb.rpc('rpci_items', { p_period: PC.per.id }); if (r.error) throw r.error; PC.items = r.data || []; }
+  try { PC.items = await rpcAll('rpci_items', { p_period: PC.per.id }); }
   catch(e){ document.getElementById('pcItemsBox').innerHTML = '<div class="ap-msg err" style="display:block">❌ ' + esc(errText(e)) + ' — was update 100 run in Supabase?</div>'; return; }
   var inc = PC.items.filter(function(x){ return x.included; }).length, exc = PC.items.length - inc, ed = pcOpen() && pcIsMgr();
   document.getElementById('pcItemsBox').innerHTML = '<details class="rp-cols" id="pcItemsDet"' + (PC.itemsOpen ? ' open' : '') + ' ontoggle="PC.itemsOpen=this.open"><summary>☑ Items in this count — <b>' + inc + '</b> included' + (exc ? ' · <b style="color:#c0392b">' + exc + ' excluded</b> (to resolve by RIS / PO)' : '') + (ed ? ' — click to choose' : '') + '</summary>' +
@@ -2120,7 +2121,7 @@ function pcItSet(exclude){
     async function(){ PC.itemsOpen = true; await pcLoadSheet(true); pcPreTable(); await pcItemsLoad(); });
 }
 async function pcLoadLocs(){
-  var r = await sb.rpc('rpci_locs', { p_period: PC.per.id }); if (r.error) throw r.error; PC.locs = r.data || []; return PC.locs;
+  PC.locs = await rpcAll('rpci_locs', { p_period: PC.per.id }); return PC.locs;
 }
 function pcLocDate(i, v){
   var l = PC.locs[i];
@@ -2700,7 +2701,7 @@ async function pcRecon(){
   var v = PC.mview || 'sum';
   if (v === 'dc' && ME.role !== 'Accounting') return pcDcTab();
   pcFlat(false);
-  try { var r = await sb.rpc('rpci_monitor', { p_period: PC.per.id }); if (r.error) throw r.error;
+  try { var r = { data: await rpcAll('rpci_monitor', { p_period: PC.per.id }) };
         PC.mon = (r.data || []).map(function(x){ x.total = Number(x.count_qty) + Number(x.issuance) + Number(x.deliveries); return x; });
         PC.mon.sort(function(a, b){ return String(a.category || '').localeCompare(String(b.category || '')) || String(a.description || '').localeCompare(String(b.description || '')) ||
           String(a.item_code).localeCompare(String(b.item_code)) || pcLocName(a.location).localeCompare(pcLocName(b.location)) || String(a.expiry_date || '9').localeCompare(String(b.expiry_date || '9')) || (a.is_advance ? 1 : 0) - (b.is_advance ? 1 : 0); }); }
@@ -2950,7 +2951,7 @@ function pcAMap(aoa){
 async function pcALoad(){
   PC.fund = document.getElementById('pcAFund').value;
   document.getElementById('pcAOut').innerHTML = '<div class="ap-empty">Loading…</div>';
-  try { var r = await sb.rpc('rpci_acctg_compare', { p_period: PC.per.id, p_fund: PC.fund }); if (r.error) throw r.error; PC.acc = r.data || []; }
+  try { PC.acc = await rpcAll('rpci_acctg_compare', { p_period: PC.per.id, p_fund: PC.fund }); }
   catch(e){ pcMsg('err', '❌ ' + esc(errText(e))); return; }
   pcATable();
 }
@@ -3071,7 +3072,7 @@ function pcTypeOf(x){
 function pcRepAcc(x){ return /NOT IN MMS/.test(x.remarks || '') && !x.article; }
 function pcFundSel(id, fn){ var fs = (PC.funds && PC.funds.length) ? PC.funds : PO_FUNDS.concat(['Business Related Funds (06)']);
   return '<div class="ap-f" style="min-width:240px"><label>Fund</label><select id="' + id + '" onchange="' + fn + '()">' + fs.map(function(f){ return '<option value="' + esc(f) + '"' + (f === PC.fund ? ' selected' : '') + '>' + esc(pcIsNscm(f) ? f + ' — Newborn Screening Mindanao' : f) + '</option>'; }).join('') + '</select></div>'; }
-async function pcLoadFunds(){ try { var r = await sb.rpc('rpci_funds', { p_period: PC.per.id }); if (r.error) throw r.error; PC.funds = (r.data || []).map(function(x){ return x.fund; }); } catch(e){ PC.funds = null; }
+async function pcLoadFunds(){ try { var r = { data: await rpcAll('rpci_funds', { p_period: PC.per.id }) }; PC.funds = (r.data || []).map(function(x){ return x.fund; }); } catch(e){ PC.funds = null; }
   if (PC.funds && PC.funds.length && PC.funds.indexOf(PC.fund) === -1) PC.fund = PC.funds[0]; }
 async function pcRpci(){
   try { await pcLoadSig(); } catch(e){ pcMsg('err', '❌ ' + esc(errText(e))); }
@@ -3092,7 +3093,7 @@ function pcSigSave(){
   var p = {}; PC_SIG_KEYS.concat(PC_FMT_KEYS).forEach(function(k){ var el = document.getElementById('pcS_' + k[0]); if (el) p[k[0]] = el.value; });
   pcDo('rpci_save_settings', { p: p }, function(){ return 'RPCI signatories and format saved.'; }, function(){ return pcLoadSig(); });
 }
-async function pcRepOf(f){ var r = await sb.rpc('rpci_report', { p_period: PC.per.id, p_fund: f }); if (r.error) throw r.error; return r.data || []; }
+async function pcRepOf(f){ return rpcAll('rpci_report', { p_period: PC.per.id, p_fund: f }); }
 async function pcPLoad(){
   PC.fund = document.getElementById('pcPFund').value;
   document.getElementById('pcPOut').innerHTML = '<div class="ap-empty">Loading…</div>';
@@ -3262,7 +3263,7 @@ async function pcPost(){
   var p = PC.per, h = '';
   if (p.status === 'OPEN'){
     var counts, recon;
-    try { counts = await pcLoadCounts(true); var r = await sb.rpc('rpci_recon_rows', { p_period: p.id }); if (r.error) throw r.error; recon = PC.recon = r.data || []; }
+    try { counts = await pcLoadCounts(true); recon = PC.recon = await rpcAll('rpci_recon_rows', { p_period: p.id }); }
     catch(e){ pcMsg('err', '❌ ' + esc(errText(e))); return; }
     var toAdd = counts.filter(function(c){ return !c.item_code; }).length;
     try { var ex = await sb.from('rpci_excluded').select('id').eq('period_id', p.id); PC.exCount = (ex.data || []).length; } catch(e){ PC.exCount = 0; }
