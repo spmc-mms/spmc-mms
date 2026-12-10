@@ -2151,6 +2151,46 @@ var PC_PRINT_CSS = '@page{size:13in 8.5in;margin:.3in .35in}body{font-family:Ari
   'td.d{font-size:11.5px}.n{text-align:right}.ct{text-align:center}td.b.ck{text-align:center;font-size:22px;font-weight:900;line-height:1}.ln{display:inline-block;border-bottom:1px solid #000;min-width:190px}' +
   '.pg{text-align:right;font-size:10px;margin-top:3px}';
 var PC_PER_PAGE = 20;
+// ── COUNT TAGS: one tag per item of a location (2.5 × 4 in) — PRECOUNT = the adjusted pre-count (tab 3),
+//    expiry = the nearest one, pre-count date = the day the tags are printed ─────────────────────────────
+function pcPrintTags(loc){
+  var rs = (PC.sheet || []).filter(function(r){ return pcLocName(r.location) === loc && (Number(r.precount) !== 0 || Number(r.system_qty) !== 0); });
+  var g = {}, order = [];
+  rs.forEach(function(r){ var k = r.item_code; if (!g[k]){ g[k] = { code: k, desc: r.description || '', uom: r.uom || '', q: 0, exp: null }; order.push(k); }
+    g[k].q += Number(r.precount || 0); if (r.expiry_date && (!g[k].exp || r.expiry_date < g[k].exp)) g[k].exp = r.expiry_date; });
+  var tags = order.map(function(k){ return g[k]; }).sort(function(a, b){ return a.desc.localeCompare(b.desc) || String(a.code).localeCompare(String(b.code)); });
+  if (!tags.length){ pcMsg('err', 'No item in ' + esc(loc) + ' to tag.'); return; }
+  var w = window.open('', '_blank'); if (!w){ pcMsg('err', 'Please allow pop-ups for this site to print.'); return; }
+  var today = toMDY(ymd(new Date()));
+  var body = tags.map(function(t){
+    var name = t.desc.indexOf('(' + t.code + ')') !== -1 || String(t.code).indexOf('AUTO-') === 0 ? t.desc : t.desc + ' (' + t.code + ')';
+    return '<div class="tag"><div class="t1">SPMC INVENTORY COUNT TAGS</div><div class="t2">MATERIAL MANAGEMENT SECTION</div>' +
+      '<div class="box"><div class="nm"><div class="name"><div class="fit">' + esc(name) + '</div></div><div class="unit"><div>' + esc(t.uom) + '</div></div></div>' +
+      '<div class="hd"><div>PRECOUNT</div><div>ACTUAL COUNT</div></div>' +
+      '<div class="row qty"><div class="q">' + pcN(t.q) + '</div><div></div></div>' +
+      '<div class="row ln"><div>Expiry Date:<div class="v">' + (t.exp ? esc(toMDY(t.exp)) : '') + '</div></div><div>Expiry Date:</div></div>' +
+      '<div class="row ln"><div>Pre-count Date:<div class="v">' + esc(today) + '</div></div><div>Date Counted:</div></div>' +
+      '<div class="row by"><div>Pre-counted by:</div><div>Counted by:</div></div></div>' +
+      '<div class="loc">' + esc(loc) + '</div></div>';
+  }).join('');
+  var css = '@page{size:2.5in 4in;margin:0}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#000}' +
+    '.tag{width:2.5in;height:4in;padding:.1in .1in .05in;page-break-after:always;overflow:hidden;position:relative}.tag:last-child{page-break-after:auto}' +
+    '.t1{text-align:center;font-weight:700;font-size:10.5px}.t2{text-align:center;font-weight:700;font-size:7.5px;margin:1px 0 .06in}' +
+    '.box{border:1.6px solid #000}' +
+    '.nm{display:flex;height:.86in;border-bottom:1.2px solid #000}.name{flex:1;display:flex;align-items:center;padding:3px 4px;overflow:hidden}' +
+    '.fit{max-height:.8in;width:100%;overflow:hidden;font-size:14px;font-weight:700;line-height:1.15;word-break:break-word}' +
+    '.unit{width:.28in;border-left:1.2px solid #000;display:flex;align-items:center;justify-content:center;overflow:hidden}' +
+    '.unit div{writing-mode:vertical-rl;transform:rotate(180deg);font-size:9px;font-weight:700;white-space:nowrap}' +
+    '.hd{display:flex;height:.3in;align-items:flex-end;border-bottom:1.2px solid #000;padding-bottom:2px}.hd div{flex:1;text-align:center;font-weight:700;font-size:9px}' +
+    '.row{display:flex;border-bottom:1.2px solid #000}.row:last-child{border-bottom:0}.row>div{flex:1;padding:2px 3px;font-size:7.5px;font-weight:700}.row>div+div{border-left:1.2px solid #000}' +
+    '.qty{height:.6in}.q{display:flex;align-items:center;justify-content:center;font-size:20px!important}' +
+    '.ln{height:.44in}.v{font-size:11px;text-align:center;margin-top:5px}.by{height:.7in}' +
+    '.loc{position:absolute;left:0;right:0;bottom:.015in;text-align:center;font-size:6px;color:#555}';
+  // the name shrinks until it fits its box (a long name wraps on more lines, a bit smaller)
+  var fit = '<script>document.querySelectorAll(".fit").forEach(function(e){var s=14;while(e.scrollHeight>e.clientHeight+1&&s>6.5){s-=0.5;e.style.fontSize=s+"px";}});setTimeout(function(){window.print();},250);<\/script>';
+  w.document.open(); w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Count Tags — ' + esc(loc) + '</title><style>' + css + '</style></head><body>' + body + fit + '</body></html>');
+  w.document.close(); w.focus();
+}
 function pcPrintSheet(kind, loc, unit){
   var rows = (PC.sheet || []).filter(function(r){ return (!loc || pcLocName(r.location) === loc) && (!unit || r.stock_unit === unit); });
   if (kind === 'count') rows = rows.filter(function(r){ return Number(r.precount) !== 0 || Number(r.system_qty) !== 0; });
@@ -2364,7 +2404,7 @@ async function pcPreRecon(){
   var notEnc = locs.filter(function(L){ return !info[L].saved; }).length;
   var label = function(L){ var x = info[L]; return L + '  —  ' + (x.saved ? 'encoded' + (x.nl ? ' · ' + x.nl + ' with variance' : ' · no variance') : 'not encoded yet'); };
   var h = pcLocBar('pcPrLocSel', locs, PC.prLoc, label, 'pcPrPick',
-      '<button class="pc-big blue" data-l="' + esc(PC.prLoc) + '" onclick="if(Object.keys(PC.prDirty||{}).length&&!confirm(\'You have adjustments not saved yet. Print anyway (the sheet uses the saved ones)?\'))return;pcPrintSheet(\'count\', this.dataset.l)">🖨 Count Sheet — ' + esc(PC.prLoc) + '</button>') +
+      '<button class="pc-big blue" data-l="' + esc(PC.prLoc) + '" onclick="if(Object.keys(PC.prDirty||{}).length&&!confirm(\'You have adjustments not saved yet. Print anyway (the sheet uses the saved ones)?\'))return;pcPrintSheet(\'count\', this.dataset.l)">🖨 Count Sheet — ' + esc(PC.prLoc) + '</button><button class="pc-big purple" data-l="' + esc(PC.prLoc) + '" onclick="if(Object.keys(PC.prDirty||{}).length&&!confirm(\'You have adjustments not saved yet. Print anyway (the tags use the saved ones)?\'))return;pcPrintTags(this.dataset.l)">🏷 Print COUNT TAGS</button>') +
     '<div class="ap-hint">Encoded pre-count vs the system balance of this location. Reconcile with the <b>Adjustment (+ / −)</b> → the <b>adjusted pre-count</b>, save, then print the <b>Count Sheet</b> (its PRE-COUNT = the adjusted pre-count). This page is not printed. ' +
       '<span class="ap-tag ' + (notEnc ? 'warn' : 'ok') + '">' + notEnc + ' of ' + locs.length + ' location(s) not encoded yet</span></div>' +
     '<div class="ap-h" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><span>📍 ' + esc(PC.prLoc) + '</span>' +
@@ -2403,7 +2443,7 @@ function pcPrTable(){
           '<td style="text-align:right;font-weight:700" id="pcPrF' + i + '">' + pcN(fin) + '</td><td style="text-align:right" id="pcPrV' + i + '" class="' + vc(fin - sys) + '">' + (fin - sys ? pcN(fin - sys) : '✓') + '</td>' +
           '<td>' + (ed ? '<input type="text" id="pcPrR' + i + '" value="' + esc(r.adj_remarks || '') + '" oninput="PC.prDirty[' + i + ']=true"/>' : esc(r.adj_remarks || '')) + (r.precount_remarks && r.precount_remarks !== r.adj_remarks ? '<div class="ap-ro">' + esc(r.precount_remarks) + '</div>' : '') + '</td></tr>'; }).join('') +
       '</table></div>' + (ed ? '<div class="ap-actions"><button class="pc-big green" onclick="pcPrSave()">💾 Save adjustments of ' + esc(PC.prLoc) + '</button>' +
-        '<button class="pc-big blue" data-l="' + esc(PC.prLoc) + '" onclick="if(Object.keys(PC.prDirty||{}).length&&!confirm(\'You have adjustments not saved yet. Print anyway (the sheet uses the saved ones)?\'))return;pcPrintSheet(\'count\', this.dataset.l)">🖨 Count Sheet — ' + esc(PC.prLoc) + '</button></div>' : '')
+        '<button class="pc-big blue" data-l="' + esc(PC.prLoc) + '" onclick="if(Object.keys(PC.prDirty||{}).length&&!confirm(\'You have adjustments not saved yet. Print anyway (the sheet uses the saved ones)?\'))return;pcPrintSheet(\'count\', this.dataset.l)">🖨 Count Sheet — ' + esc(PC.prLoc) + '</button><button class="pc-big purple" data-l="' + esc(PC.prLoc) + '" onclick="if(Object.keys(PC.prDirty||{}).length&&!confirm(\'You have adjustments not saved yet. Print anyway (the tags use the saved ones)?\'))return;pcPrintTags(this.dataset.l)">🏷 Print COUNT TAGS</button></div>' : '')
     : '<div class="ap-empty">' + ((PC.prShow || 'var') === 'var' ? 'No variance here — the pre-count matches the system. (Show "All rows" to adjust anyway.)' : 'No rows.') + '</div>');
 }
 function pcPrStep(i, d){ var el = document.getElementById('pcPrA' + i); el.value = (Number(el.value) || 0) + d; pcPrSet(i); }
