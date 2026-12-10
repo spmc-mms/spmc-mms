@@ -7418,7 +7418,7 @@ async function apBegIO(id){
   var base = Number(r.qty_in) || 0, onHand = Number(r.qty_on_hand) || 0;
   if (t === 'OUT' && q > onHand){ apMsg('err', 'OUT cannot be more than the ' + onHand + ' on hand in this batch.'); return; }
   var newQty = t === 'IN' ? base + q : base - q;
-  var res = await sb.rpc('apv_beg_adjust', { p: { lot_id: id, qty: String(newQty), expiry_date: r.expiry_date || '', location: r.location || '', reason: (t === 'IN' ? 'IN +' : 'OUT -') + q + ' — ' + reason } });
+  var res = await sb.rpc('apv_beg_adjust', { p: { lot_id: id, qty: String(newQty), delta: String(t === 'IN' ? q : -q), expiry_date: r.expiry_date || '', location: r.location || '', reason: (t === 'IN' ? 'IN +' : 'OUT -') + q + ' — ' + reason } });
   if (res.error){ apMsg('err', '❌ ' + esc(errText(res.error))); return; }
   apMsg('ok', '✅ ' + (t === 'IN' ? 'Added ' : 'Deducted ') + q + ' — on the Stock Card as BEG. BAL. ADJUSTMENT and in the Edit Log.');
   BEG_IO = null; await apBegView();
