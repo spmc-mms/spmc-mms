@@ -2153,8 +2153,10 @@ var PC_PRINT_CSS = '@page{size:13in 8.5in;margin:.3in .35in}body{font-family:Ari
 var PC_PER_PAGE = 20;
 // ── COUNT TAGS: one tag per item of a location (2.5 × 4 in) — PRECOUNT = the adjusted pre-count (tab 3),
 //    expiry = the nearest one, pre-count date = the day the tags are printed ─────────────────────────────
+// Count Sheet / COUNT TAGS: items with 0 pre-count are left out unless "include 0 pre-count" is ticked in tab 3
+function pcPrIncl(r){ return Number(r.precount) !== 0 || (!!PC.prZero && Number(r.system_qty) !== 0); }
 function pcPrintTags(loc){
-  var rs = (PC.sheet || []).filter(function(r){ return pcLocName(r.location) === loc && (Number(r.precount) !== 0 || Number(r.system_qty) !== 0); });
+  var rs = (PC.sheet || []).filter(function(r){ return pcLocName(r.location) === loc && pcPrIncl(r); });
   var g = {}, order = [];
   rs.forEach(function(r){ var k = r.item_code; if (!g[k]){ g[k] = { code: k, desc: r.description || '', uom: r.uom || '', q: 0, exp: null }; order.push(k); }
     g[k].q += Number(r.precount || 0); if (r.expiry_date && (!g[k].exp || r.expiry_date < g[k].exp)) g[k].exp = r.expiry_date; });
@@ -2193,7 +2195,7 @@ function pcPrintTags(loc){
 }
 function pcPrintSheet(kind, loc, unit){
   var rows = (PC.sheet || []).filter(function(r){ return (!loc || pcLocName(r.location) === loc) && (!unit || r.stock_unit === unit); });
-  if (kind === 'count') rows = rows.filter(function(r){ return Number(r.precount) !== 0 || Number(r.system_qty) !== 0; });
+  if (kind === 'count') rows = rows.filter(pcPrIncl);
   var locs = pcSheetLocs(rows); if (!locs.length && loc) locs = [loc];
   if (!locs.length){ pcMsg('err', 'Nothing to print.'); return; }
   var w = window.open('', '_blank'); if (!w){ pcMsg('err', 'Please allow pop-ups for this site to print.'); return; }
@@ -2404,7 +2406,8 @@ async function pcPreRecon(){
   var notEnc = locs.filter(function(L){ return !info[L].saved; }).length;
   var label = function(L){ var x = info[L]; return L + '  —  ' + (x.saved ? 'encoded' + (x.nl ? ' · ' + x.nl + ' with variance' : ' · no variance') : 'not encoded yet'); };
   var h = pcLocBar('pcPrLocSel', locs, PC.prLoc, label, 'pcPrPick',
-      '<button class="pc-big blue" data-l="' + esc(PC.prLoc) + '" onclick="if(Object.keys(PC.prDirty||{}).length&&!confirm(\'You have adjustments not saved yet. Print anyway (the sheet uses the saved ones)?\'))return;pcPrintSheet(\'count\', this.dataset.l)">🖨 Count Sheet — ' + esc(PC.prLoc) + '</button><button class="pc-big purple" data-l="' + esc(PC.prLoc) + '" onclick="if(Object.keys(PC.prDirty||{}).length&&!confirm(\'You have adjustments not saved yet. Print anyway (the tags use the saved ones)?\'))return;pcPrintTags(this.dataset.l)">🏷 Print COUNT TAGS</button>') +
+      '<button class="pc-big blue" data-l="' + esc(PC.prLoc) + '" onclick="if(Object.keys(PC.prDirty||{}).length&&!confirm(\'You have adjustments not saved yet. Print anyway (the sheet uses the saved ones)?\'))return;pcPrintSheet(\'count\', this.dataset.l)">🖨 Count Sheet — ' + esc(PC.prLoc) + '</button><button class="pc-big purple" data-l="' + esc(PC.prLoc) + '" onclick="if(Object.keys(PC.prDirty||{}).length&&!confirm(\'You have adjustments not saved yet. Print anyway (the tags use the saved ones)?\'))return;pcPrintTags(this.dataset.l)">🏷 Print COUNT TAGS</button>' +
+      '<label style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:#475569;cursor:pointer;white-space:nowrap" title="Ticked: the Count Sheet and COUNT TAGS also list items with 0 pre-count that still have a system balance"><input type="checkbox" ' + (PC.prZero ? 'checked ' : '') + 'onchange="PC.prZero=this.checked" style="width:16px;height:16px"/>Include 0 pre-count in print</label>') +
     '<div class="ap-hint">Encoded pre-count vs the system balance of this location. Reconcile with the <b>Adjustment (+ / −)</b> → the <b>adjusted pre-count</b>, save, then print the <b>Count Sheet</b> (its PRE-COUNT = the adjusted pre-count). This page is not printed. ' +
       '<span class="ap-tag ' + (notEnc ? 'warn' : 'ok') + '">' + notEnc + ' of ' + locs.length + ' location(s) not encoded yet</span></div>' +
     '<div class="ap-h" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><span>📍 ' + esc(PC.prLoc) + '</span>' +
