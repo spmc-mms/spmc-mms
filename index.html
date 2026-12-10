@@ -2173,21 +2173,21 @@ function pcPrintTags(loc){
       '<div class="row ln"><div>Expiry Date:<div class="v">' + (t.exp ? esc(toMDY(t.exp)) : '') + '</div></div><div>Expiry Date:</div></div>' +
       '<div class="row ln"><div>Pre-count Date:<div class="v">' + esc(today) + '</div></div><div>Date Counted:</div></div>' +
       '<div class="row by"><div>Pre-counted by:</div><div>Counted by:</div></div></div>' +
-      '<div class="loc">' + esc(loc) + '</div></div>';
+      '<div class="loc" style="font-size:' + (loc.length > 34 ? 9 : loc.length > 26 ? 11 : 13) + 'px">' + esc(loc) + '</div></div>';
   }).join('');
   var css = '@page{size:2.5in 4in;margin:0}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#000}' +
     '.tag{width:2.5in;height:4in;padding:.1in .1in .05in;page-break-after:always;overflow:hidden;position:relative}.tag:last-child{page-break-after:auto}' +
     '.t1{text-align:center;font-weight:700;font-size:10.5px}.t2{text-align:center;font-weight:700;font-size:7.5px;margin:1px 0 .06in}' +
     '.box{border:1.6px solid #000}' +
-    '.nm{display:flex;height:.86in;border-bottom:1.2px solid #000}.name{flex:1;display:flex;align-items:center;padding:3px 4px;overflow:hidden}' +
-    '.fit{max-height:.8in;width:100%;overflow:hidden;font-size:14px;font-weight:700;line-height:1.15;word-break:break-word}' +
+    '.nm{display:flex;height:.8in;border-bottom:1.2px solid #000}.name{flex:1;display:flex;align-items:center;padding:3px 4px;overflow:hidden}' +
+    '.fit{max-height:.74in;width:100%;overflow:hidden;font-size:14px;font-weight:700;line-height:1.15;word-break:break-word}' +
     '.unit{width:.28in;border-left:1.2px solid #000;display:flex;align-items:center;justify-content:center;overflow:hidden}' +
     '.unit div{writing-mode:vertical-rl;transform:rotate(180deg);font-size:9px;font-weight:700;white-space:nowrap}' +
     '.hd{display:flex;height:.3in;align-items:flex-end;border-bottom:1.2px solid #000;padding-bottom:2px}.hd div{flex:1;text-align:center;font-weight:700;font-size:9px}' +
     '.row{display:flex;border-bottom:1.2px solid #000}.row:last-child{border-bottom:0}.row>div{flex:1;padding:2px 3px;font-size:7.5px;font-weight:700}.row>div+div{border-left:1.2px solid #000}' +
     '.qty{height:.6in}.q{display:flex;align-items:center;justify-content:center;font-size:20px!important}' +
-    '.ln{height:.44in}.v{font-size:11px;text-align:center;margin-top:5px}.by{height:.7in}' +
-    '.loc{position:absolute;left:0;right:0;bottom:.015in;text-align:center;font-size:6px;color:#555}';
+    '.ln{height:.44in}.v{font-size:11px;text-align:center;margin-top:5px}.by{height:.58in}' +
+    '.loc{margin-top:.05in;border:1.6px solid #000;padding:2px 4px;text-align:center;font-weight:800;color:#000;line-height:1.1;white-space:nowrap;overflow:hidden}';
   // the name shrinks until it fits its box (a long name wraps on more lines, a bit smaller)
   var fit = '<script>document.querySelectorAll(".fit").forEach(function(e){var s=14;while(e.scrollHeight>e.clientHeight+1&&s>6.5){s-=0.5;e.style.fontSize=s+"px";}});setTimeout(function(){window.print();},250);<\/script>';
   w.document.open(); w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Count Tags — ' + esc(loc) + '</title><style>' + css + '</style></head><body>' + body + fit + '</body></html>');
