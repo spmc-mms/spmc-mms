@@ -2398,7 +2398,7 @@ async function pcPreRecon(){
   var locs = pcSheetLocs(PC.sheet), info = {};
   locs.forEach(function(L){
     var rs = PC.sheet.filter(function(r){ return pcLocName(r.location) === L; }), saved = rs.some(function(r){ return r.precount_saved; });
-    info[L] = { saved: saved, nl: rs.filter(function(r){ return saved && Number(r.precount) !== Number(r.system_qty); }).length };
+    info[L] = { saved: saved, nl: saved ? pcPrGroups(L).filter(function(g){ return g.enc + g.adj !== g.sys; }).length : 0 };
   });
   if (!PC.prLoc || locs.indexOf(PC.prLoc) === -1) PC.prLoc = locs[0] || '';
   var notEnc = locs.filter(function(L){ return !info[L].saved; }).length;
@@ -2421,50 +2421,79 @@ function pcPrPick(L){
   if (Object.keys(PC.prDirty || {}).length && !confirm('You have adjustments not saved yet in ' + PC.prLoc + '. Leave them?')) { document.getElementById('pcPrLocSel').value = PC.prLoc; return; }
   PC.prDirty = {}; PC.prLoc = L; pcPreRecon();
 }
+// tab 3 reconciles per ITEM (all expiries of the item in the location added up); the Count Sheet stays per expiry
+function pcPrGroups(L){
+  var m = {}, out = [];
+  PC.sheet.forEach(function(r){ if (pcLocName(r.location) !== L) return;
+    var g = m[r.item_code]; if (!g){ g = m[r.item_code] = { code: r.item_code, desc: r.description || '', uom: r.uom || '', rows: [], sys: 0, enc: 0, adj: 0, adv: false, rem: [], prem: [] }; out.push(g); }
+    g.rows.push(r); g.sys += Number(r.system_qty || 0); g.enc += Number(r.encoded_qty || 0); g.adj += Number(r.adj || 0); if (r.is_advance) g.adv = true;
+    if (r.adj_remarks && g.rem.indexOf(r.adj_remarks) === -1) g.rem.push(r.adj_remarks);
+    if (r.precount_remarks && r.precount_remarks !== r.adj_remarks && g.prem.indexOf(r.precount_remarks) === -1) g.prem.push(r.precount_remarks);
+    if (r.precount_saved) g.saved = true; });
+  return out;
+}
 function pcPrRows(){
-  var L = PC.prLoc, s = PC.prShow || 'var', q = (document.getElementById('pcPrQ') || {}).value || ''; q = q.trim().toLowerCase();
-  return PC.sheet.filter(function(r){
-    return pcLocName(r.location) === L && (!q || [r.item_code, r.description].join(' ').toLowerCase().indexOf(q) !== -1) &&
-      (s === 'all' || !r.precount_saved || Number(r.encoded_qty || 0) !== Number(r.system_qty) || Number(r.adj || 0) !== 0 || PC.prDirty && PC.prDirty[PC.sheet.indexOf(r)]);
+  var s = PC.prShow || 'var', q = (document.getElementById('pcPrQ') || {}).value || ''; q = q.trim().toLowerCase();
+  PC.prG = pcPrGroups(PC.prLoc);
+  return PC.prG.filter(function(g, i){
+    return (!q || [g.code, g.desc].join(' ').toLowerCase().indexOf(q) !== -1) &&
+      (s === 'all' || !g.saved || g.enc !== g.sys || g.adj !== 0 || PC.prDirty && PC.prDirty[i]);
   });
 }
 function pcPrTable(){
   var rows = pcPrRows(), ed = pcOpen() && ['Admin','Approver','Encoder'].indexOf(ME.role) !== -1;
-  var enc = rows.length && rows[0].precount_saved;
+  var enc = rows.length && PC.prG.some(function(g){ return g.saved; });
   PC.prDirty = PC.prDirty || {};
   var vc = function(v){ return v < 0 ? 'rp-out' : v > 0 ? 'rp-in' : ''; };
   document.getElementById('pcPrOut').innerHTML = (!enc && rows.length ? '<div class="ap-msg warn" style="display:block">This location has no encoded pre-count yet (tab 2). The Count Sheet uses the system balance until it is encoded.</div>' : '') +
-    (rows.length ? '<div class="ap-scroll" style="max-height:560px"><table class="ap-tbl" id="pcPrTbl"><tr><th>Code</th><th>Item description</th><th>Units</th><th>Expiry</th><th>Adv.</th><th style="text-align:right">System</th><th style="text-align:right">Pre-count</th><th style="text-align:right">Variance</th><th style="text-align:center">Adjustment (+ / −)</th><th style="text-align:right">Adjusted pre-count</th><th style="text-align:right">Variance after</th><th>Remarks</th></tr>' +
-      rows.map(function(r){ var i = PC.sheet.indexOf(r), e = Number(r.encoded_qty || 0), a = Number(r.adj || 0), sys = Number(r.system_qty), v = e - sys, fin = e + a;
-        return '<tr' + (a ? ' style="background:#fffbea"' : '') + '><td>' + esc(r.item_code) + '</td><td>' + esc(r.description || '') + '</td><td>' + esc(r.uom || '') + '</td><td>' + esc(r.expiry_date ? toMDY(r.expiry_date) : '') + '</td>' +
-          '<td>' + (r.is_advance ? '<span class="ap-tag warn">✔ ADV</span>' : '') + '</td><td style="text-align:right">' + pcN(sys) + '</td><td style="text-align:right">' + (enc ? pcN(e) : '—') + '</td>' +
+    (rows.length ? '<div class="ap-scroll" style="max-height:560px"><table class="ap-tbl" id="pcPrTbl"><tr><th>Code</th><th>Item description</th><th>Units</th><th>Adv.</th><th style="text-align:right">System</th><th style="text-align:right">Pre-count</th><th style="text-align:right">Variance</th><th style="text-align:center">Adjustment (+ / −)</th><th style="text-align:right">Adjusted pre-count</th><th style="text-align:right">Variance after</th><th>Remarks</th></tr>' +
+      rows.map(function(g){ var i = PC.prG.indexOf(g), e = g.enc, a = g.adj, sys = g.sys, v = e - sys, fin = e + a;
+        return '<tr' + (a ? ' style="background:#fffbea"' : '') + '><td>' + esc(g.code) + '</td><td>' + esc(g.desc) + '</td><td>' + esc(g.uom) + '</td>' +
+          '<td>' + (g.adv ? '<span class="ap-tag warn">✔ ADV</span>' : '') + '</td><td style="text-align:right">' + pcN(sys) + '</td><td style="text-align:right">' + (enc ? pcN(e) : '—') + '</td>' +
           '<td style="text-align:right" class="' + vc(v) + '">' + (enc && v ? pcN(v) : '') + '</td>' +
           '<td class="nw" style="text-align:center">' + (ed ? '<div style="display:inline-flex;gap:4px;align-items:center"><button class="ap-btn sm gray" style="margin:0" onclick="pcPrStep(' + i + ',-1)">−</button><input type="number" step="any" id="pcPrA' + i + '" value="' + (a || '') + '" placeholder="0" oninput="pcPrSet(' + i + ')" style="width:80px;text-align:right"/><button class="ap-btn sm gray" style="margin:0" onclick="pcPrStep(' + i + ',1)">+</button></div>' : (a ? (a > 0 ? '+' : '') + pcN(a) : '')) + '</td>' +
           '<td style="text-align:right;font-weight:700" id="pcPrF' + i + '">' + pcN(fin) + '</td><td style="text-align:right" id="pcPrV' + i + '" class="' + vc(fin - sys) + '">' + (fin - sys ? pcN(fin - sys) : '✓') + '</td>' +
-          '<td>' + (ed ? '<input type="text" id="pcPrR' + i + '" value="' + esc(r.adj_remarks || '') + '" oninput="PC.prDirty[' + i + ']=true"/>' : esc(r.adj_remarks || '')) + (r.precount_remarks && r.precount_remarks !== r.adj_remarks ? '<div class="ap-ro">' + esc(r.precount_remarks) + '</div>' : '') + '</td></tr>'; }).join('') +
-      '</table></div>' + (ed ? '<div class="ap-actions"><button class="pc-big green" onclick="pcPrSave()">💾 Save adjustments of ' + esc(PC.prLoc) + '</button>' +
+          '<td>' + (ed ? '<input type="text" id="pcPrR' + i + '" value="' + esc(g.rem.join('; ')) + '" oninput="PC.prDirty[' + i + ']=true"/>' : esc(g.rem.join('; '))) + (g.prem.length ? '<div class="ap-ro">' + esc(g.prem.join('; ')) + '</div>' : '') + '</td></tr>'; }).join('') +
+      '</table></div>' + (ed ? '<div class="ap-hint" style="margin-top:6px">Quantities here are the <b>total of all expiries</b> of the item. On the Count Sheet the adjustment goes to the expiry with the biggest pre-count (a minus is taken from the biggest first).</div><div class="ap-actions"><button class="pc-big green" onclick="pcPrSave()">💾 Save adjustments of ' + esc(PC.prLoc) + '</button>' +
         '<button class="pc-big blue" data-l="' + esc(PC.prLoc) + '" onclick="if(Object.keys(PC.prDirty||{}).length&&!confirm(\'You have adjustments not saved yet. Print anyway (the sheet uses the saved ones)?\'))return;pcPrintSheet(\'count\', this.dataset.l)">🖨 Count Sheet — ' + esc(PC.prLoc) + '</button><button class="pc-big purple" data-l="' + esc(PC.prLoc) + '" onclick="if(Object.keys(PC.prDirty||{}).length&&!confirm(\'You have adjustments not saved yet. Print anyway (the tags use the saved ones)?\'))return;pcPrintTags(this.dataset.l)">🏷 Print COUNT TAGS</button></div>' : '')
     : '<div class="ap-empty">' + ((PC.prShow || 'var') === 'var' ? 'No variance here — the pre-count matches the system. (Show "All rows" to adjust anyway.)' : 'No rows.') + '</div>');
 }
 function pcPrStep(i, d){ var el = document.getElementById('pcPrA' + i); el.value = (Number(el.value) || 0) + d; pcPrSet(i); }
 function pcPrSet(i){
-  var r = PC.sheet[i], a = Number(document.getElementById('pcPrA' + i).value) || 0, fin = Number(r.encoded_qty || 0) + a, d = fin - Number(r.system_qty);
+  var g = PC.prG[i], a = Number(document.getElementById('pcPrA' + i).value) || 0, fin = g.enc + a, d = fin - g.sys;
   PC.prDirty[i] = true;
   document.getElementById('pcPrF' + i).textContent = pcN(fin);
   var v = document.getElementById('pcPrV' + i); v.textContent = d ? pcN(d) : '✓'; v.className = d < 0 ? 'rp-out' : d > 0 ? 'rp-in' : '';
 }
+// spread one item adjustment over its expiry rows: + goes to the biggest pre-count row, − is taken from the biggest rows first
+function pcPrSplit(g, total){
+  var rs = g.rows.slice().sort(function(x, y){ return Number(y.encoded_qty || 0) - Number(x.encoded_qty || 0); }), adj = rs.map(function(){ return 0; });
+  if (total >= 0) adj[0] = total;
+  else { var left = -total; rs.forEach(function(r, k){ var t = Math.min(Number(r.encoded_qty || 0), left); if (t > 0){ adj[k] = -t; left -= t; } });
+    if (left > 1e-9) throw new Error(g.code + ': the adjustment ' + pcN(total) + ' makes the pre-count less than 0 (encoded ' + pcN(g.enc) + ').'); }
+  return rs.map(function(r, k){ return { r: r, adj: adj[k] }; });
+}
 function pcPrSave(){
   var idx = Object.keys(PC.prDirty || {}); if (!idx.length){ pcMsg('ok', 'Nothing changed.'); return; }
-  var rows = idx.map(function(i){ var r = PC.sheet[i], a = document.getElementById('pcPrA' + i), m = document.getElementById('pcPrR' + i);
-    return { location: r.location || '', item_code: r.item_code, expiry_date: r.expiry_date || '', is_advance: !!r.is_advance, adj: a ? (Number(a.value) || 0) : Number(r.adj || 0), remarks: m ? m.value : (r.adj_remarks || '') }; });
-  pcDo('rpci_pre_adjust', { p_period: PC.per.id, p_rows: rows }, function(d){ return d.rows + ' adjustment(s) saved — the Count Sheet now uses the adjusted pre-count.'; },
+  var rows = [];
+  try {
+    idx.forEach(function(i){ var g = PC.prG[i], a = document.getElementById('pcPrA' + i), m = document.getElementById('pcPrR' + i);
+      var tot = a ? (Number(a.value) || 0) : g.adj, rem = m ? m.value : g.rem.join('; '), first = true;
+      pcPrSplit(g, tot).forEach(function(x){ var r = x.r, rk = (x.adj || (first && !tot)) ? rem : '';
+        if (x.adj || (first && !tot)) first = false;
+        if (Number(r.adj || 0) === x.adj && (r.adj_remarks || '') === rk) return;
+        rows.push({ location: r.location || '', item_code: r.item_code, expiry_date: r.expiry_date || '', is_advance: !!r.is_advance, adj: x.adj, remarks: rk }); });
+    });
+  } catch(e){ pcMsg('err', '❌ ' + esc(e.message)); return; }
+  if (!rows.length){ PC.prDirty = {}; pcMsg('ok', 'Nothing changed.'); return; }
+  pcDo('rpci_pre_adjust', { p_period: PC.per.id, p_rows: rows }, function(){ return idx.length + ' item adjustment(s) saved — the Count Sheet now uses the adjusted pre-count.'; },
     function(){ PC.prDirty = {}; return pcPreRecon(); });
 }
 function pcPrExcel(){
-  var aoa = [['Location','Code','Description','Unit','Expiry','Advance','System','Pre-count (encoded)','Variance','Adjustment','Adjusted pre-count','Variance after','Remarks']];
-  PC.sheet.forEach(function(r){ var e = r.precount_saved, q = Number(r.encoded_qty || 0), a = Number(r.adj || 0), s = Number(r.system_qty);
-    aoa.push([pcLocName(r.location), r.item_code, r.description || '', r.uom || '', r.expiry_date || '', r.is_advance ? '✓' : '', s, e ? q : '', e ? q - s : '', a || '', Number(r.precount), Number(r.precount) - s, r.precount_remarks || '']); });
-  var ws = xlsMdy(XLSX.utils.aoa_to_sheet(aoa)), wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Pre-count vs System');
+  var aoa = [['Location','Code','Description','Unit','Advance','System','Pre-count (encoded)','Variance','Adjustment','Adjusted pre-count','Variance after','Remarks']];
+  pcSheetLocs(PC.sheet).forEach(function(L){ pcPrGroups(L).forEach(function(g){ var e = g.saved, fin = e ? g.enc + g.adj : g.sys;
+    aoa.push([L, g.code, g.desc, g.uom, g.adv ? '✓' : '', g.sys, e ? g.enc : '', e ? g.enc - g.sys : '', g.adj || '', fin, fin - g.sys, g.rem.concat(g.prem).join('; ')]); }); });
+  var ws = XLSX.utils.aoa_to_sheet(aoa), wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Pre-count vs System');
   XLSX.writeFile(wb, 'Pre-count vs System ' + PC.per.unit + ' ' + pcSemName(PC.per) + '.xlsx');
 }
 
