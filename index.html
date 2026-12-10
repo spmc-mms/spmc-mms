@@ -2803,7 +2803,6 @@ function pcDDel(id){
 }
 
 // ── 6 Accounting: upload the accounting file (CSV / Excel) · unit cost = TOTAL COST ÷ QTY (average) ──
-function pcFundSel(id, fn){ return '<div class="ap-f" style="min-width:240px"><label>Fund</label><select id="' + id + '" onchange="' + fn + '()">' + apOpt(PO_FUNDS, PC.fund || PO_FUNDS[0]) + '</select></div>'; }
 async function pcAcctg(){
   var up = pcOpen() && ['Admin','Approver','Encoder'].indexOf(ME.role) !== -1;
   var h = '<div class="rp-filters">' + pcFundSel('pcAFund', 'pcALoad') +
@@ -2935,77 +2934,231 @@ async function pcLoadSig(){
   var r = await sb.from('app_settings').select('key,value').like('key', 'rpci%'); if (r.error) throw r.error;
   PC.sig = {}; (r.data || []).forEach(function(x){ PC.sig[x.key] = x.value || ''; });
 }
+// ── 7 RPCI Working Paper · Generate RPCI / RPCSEP (SPMC format) · Summary Report (update 111) ──────────
+//  One report per TYPE OF INVENTORY and FUND. The type comes from the item code prefix (DM = Drugs, A = Medical …)
+//  or from an item listed in "Type overrides". NSCM stock is its own fund: one RPCI (all supply types, with
+//  subtotals) and one RPCSEP (semi-expendables), with signatures.
+var PC_TYPES = [
+  { code: 'OFFICE',  kind: 'RPCI', pre: ['B'],  title: 'OFFICE SUPPLIES INVENTORY/COMPUTER SUPPLIES', article: 'Office Supplies', sum: 'Office Supplies Inventory', file: 'Office Supplies' },
+  { code: 'ACC',     kind: 'RPCI', pre: ['D'],  title: 'ACCOUNTABLE FORMS INVENTORY', article: 'ACCOUNTABLE FORMS', sum: 'Accountable Forms Inventory', file: 'Accountable Forms' },
+  { code: 'NONACC',  kind: 'RPCI', pre: ['G'],  title: 'NON-ACCOUNTABLE FORMS', article: 'Non-Accountable Forms', sum: 'Non-Accountable Forms Inventory', file: 'Non-Accountable Forms' },
+  { code: 'FOOD',    kind: 'RPCI', pre: ['F'],  title: 'FOOD AND NON-FOOD SUPPLIES INVENTORY', article: 'Food Supplies', sum: 'Food Supplies Inventory', file: 'Food Supplies' },
+  { code: 'DRUGS',   kind: 'RPCI', pre: ['DM'], title: 'DRUGS & MEDICINES, FLUIDS AND ANTISEPTICS INVENTORY', article: 'Drugs and Medicines', sum: 'Drugs and Medicines Inventory', file: 'Drugs and Meds' },
+  { code: 'MEDICAL', kind: 'RPCI', pre: ['A'],  title: 'MEDICAL, DENTAL, LABORATORY, & SURGICAL SUPPLIES AND GAS INVENTORY', article: 'MEDICAL SUPPLIES', sum: 'Medical, Dental and Laboratory Supplies Inventory', file: 'Medical, Dental, Laboratory' },
+  { code: 'OTHER',   kind: 'RPCI', pre: ['C'],  title: 'OTHER SUPPLIES INVENTORY (MAINTENANCE, LINEN, HOUSEKEEPING/LAUNDRY, GASES)', article: 'Other Supplies', sum: 'Other Supplies Inventory', file: 'Other Supplies' },
+  { code: 'SEP_OE',  kind: 'SEP', pre: ['H'], title: 'Semi-Expendable Office Equipment', article: 'SEMI-EXPENDABLE OFFICE', sum: 'Semi-Expendables - OE (OFFICE EQUIPMENT)', file: 'Semi-Expendable Office Equipment' },
+  { code: 'SEP_ICT', kind: 'SEP', pre: ['I'], title: 'Semi-Expendable Information and Communications Technology Equipment', article: 'SEMI-EXPENDABLE ICT', sum: 'Semi-Expendables - ICT', file: 'Semi-Expendable ICT' },
+  { code: 'SEP_CE',  kind: 'SEP', pre: ['J'], title: 'Semi-Expendable Communications Equipment', article: 'SEMI-EXPENDABLE CE', sum: 'Semi-Expendables - CE (COMMUNICATION EQUIPMENT)', file: 'Semi-Expendable Communications Equipment' },
+  { code: 'SEP_ME',  kind: 'SEP', pre: ['L'], title: 'Semi-Expendable Medical Equipment', article: 'SEMI-EXPENDABLE MEDICAL', sum: 'Semi-Expendables - ME', file: 'Semi-Expendable Medical Equipment' },
+  { code: 'SEP_OME', kind: 'SEP', pre: ['N'], title: 'Semi-Expendable Other Equipment', article: 'SEMI-EXPENDABLE OTHER', sum: 'Semi-Expendables - OME', file: 'Semi-Expendable Other Equipment' },
+  { code: 'SEP_FF',  kind: 'SEP', pre: ['O'], title: 'Semi-Expendable Furniture and Fixtures', article: 'SEMI-EXPENDABLE FF', sum: 'Semi-Expendables - FF', file: 'Semi-Expendable Furniture and Fixtures' },
+  { code: 'SEP_BOOKS', kind: 'SEP', pre: ['P'], title: 'Semi-Expendable Books', article: 'SEMI-EXPENDABLE BOOKS', sum: 'Semi-Expendables - Books', file: 'Semi-Expendable Books' }
+];
+var PC_FUND_ORDER = ['Regular Agency Fund (01)', 'Internal Generated Fund (5)', 'Business Related Funds (06)', 'Trust Fund (07)'];
+var PC_FUND_COL = { 'Regular Agency Fund (01)': 'Regular Agency Fund (01)', 'Internal Generated Fund (5)': 'Internal Generated Fund (05)', 'Business Related Funds (06)': 'Business Related Funds (06)', 'Trust Fund (07)': 'Trust Fund (07)' };
+var PC_FMT_DEF = {
+  rpci_header: 'Republic of the Philippines\nDepartment of Health\nCenter for Health Development - Davao Region\nSOUTHERN PHILIPPINES MEDICAL CENTER',
+  rpci_fund_names: 'Regular Agency Fund (01) = (01101101) Regular Agency Fund - General Fund - New General Appropriations - Specific Budgets of National Government Agencies\n' +
+    'Internal Generated Fund (5) = (05206443) Internally Generated Income - Off-Budgetary Funds - Retained Income/Funds - Hospital Retained Income applicable to all DOH - retained hospitals - Hospital fees, medical/dental/laboratory fees, rent income from use of hospital equipment/facilities, proceeds from sale of hospital products, devices, donations and other income - DOH-DOF-DBM J.C. 2003-1\n' +
+    'Business Related Funds (06) = (06207533) Business Related Funds - Off-Budgetary Funds - Revolving Funds - Drugs and Medicines Revolving Funds - Drugs and Medicines – N.B.C. 321\n' +
+    'Trust Fund (07) = (07308603) Trust Fund - Custodial Funds - Trust Receipts - Receipts Deposited with Authorized Government Depository Banks (AGDB)\n' +
+    'NSCM = Trust Fund - Newborn Screening Mindanao\nNSCM SEMI = Regular Agency Fund - Newborn Screening Mindanao',
+  rpci_type_items: 'H0007 = SEP_OME',
+  rpci_form_rpci: 'SPMC-F-MMS-12 | Effectivity Date: January 04, 2016 | Rev: 2',
+  rpci_form_sep: 'SPMC-F-MMS-29 | Effectivity Date: June 20, 2022 | Rev: 0',
+  rpci_sum_spmc: 'Southern Philippines Medical Center\nJ.P. Laurel Ave. Bajada, Davao City',
+  rpci_sum_nscm: 'Newborn Screening Mindanao\nJ.P. Laurel Ave. Bajada, Davao City',
+  rpci_nscm_title: 'MEDICAL, LABORATORY, OFFICE, OTHER SUPPLIES and DRUGS AND MEDICINES INVENTORY'
+};
+var PC_FMT_KEYS = [['rpci_header', 'Header lines (one per line)', 4], ['rpci_fund_names', 'Fund Cluster names — FUND = name on the RPCI', 6],
+  ['rpci_type_items', 'Type overrides — ITEM CODE or PREFIX = TYPE (' + PC_TYPES.map(function(t){ return t.code; }).join(', ') + ')', 3],
+  ['rpci_form_rpci', 'Footer — RPCI (code | effectivity | rev)', 1], ['rpci_form_sep', 'Footer — RPCSEP (code | effectivity | rev)', 1],
+  ['rpci_sum_spmc', 'Summary header — SPMC', 2], ['rpci_sum_nscm', 'Summary header — NSCM', 2], ['rpci_nscm_title', 'NSCM RPCI — type of inventory', 1]];
+function pcFmt(k){ var v = PC.sig && PC.sig[k]; return v != null && String(v).trim() !== '' ? String(v) : (PC_FMT_DEF[k] || ''); }
+function pcKV(k){ var o = {}; pcFmt(k).split(/\n/).forEach(function(l){ var i = l.indexOf('='); if (i > 0) o[l.slice(0, i).trim().toUpperCase()] = l.slice(i + 1).trim(); }); return o; }
+function pcFundLong(f, semi){ var m = pcKV('rpci_fund_names'), k = String(f || '').toUpperCase(); return (semi && m[k + ' SEMI']) || m[k] || f; }
+function pcType(code){ return PC_TYPES.filter(function(t){ return t.code === code; })[0] || PC_TYPES[6]; }
+function pcTypeOf(x){
+  var c = String(x.item_code || '').toUpperCase().replace(/^\?/, ''), ov = pcKV('rpci_type_items');
+  if (ov[c] && pcType(ov[c]).code === ov[c]) return pcType(ov[c]);
+  var best = null, bl = 0;
+  Object.keys(ov).forEach(function(p){ if (!/\d/.test(p) && c.indexOf(p) === 0 && p.length > bl && PC_TYPES.some(function(t){ return t.code === ov[p]; })){ best = pcType(ov[p]); bl = p.length; } });
+  PC_TYPES.forEach(function(t){ t.pre.forEach(function(p){ if (c.indexOf(p) === 0 && p.length > bl && /\d/.test(c.charAt(p.length) || '0')){ best = t; bl = p.length; } }); });
+  return best || pcType('OTHER');
+}
+function pcRepAcc(x){ return /NOT IN MMS/.test(x.remarks || '') && !x.article; }
+function pcFundSel(id, fn){ var fs = (PC.funds && PC.funds.length) ? PC.funds : PO_FUNDS.concat(['Business Related Funds (06)', 'NSCM']);
+  return '<div class="ap-f" style="min-width:240px"><label>Fund</label><select id="' + id + '" onchange="' + fn + '()">' + fs.map(function(f){ return '<option value="' + esc(f) + '"' + (f === PC.fund ? ' selected' : '') + '>' + esc(f === 'NSCM' ? 'NSCM — Newborn Screening Mindanao' : f) + '</option>'; }).join('') + '</select></div>'; }
+async function pcLoadFunds(){ try { var r = await sb.rpc('rpci_funds', { p_period: PC.per.id }); if (r.error) throw r.error; PC.funds = (r.data || []).map(function(x){ return x.fund; }); } catch(e){ PC.funds = null; }
+  if (PC.funds && PC.funds.length && PC.funds.indexOf(PC.fund) === -1) PC.fund = PC.funds[0]; }
 async function pcRpci(){
   try { await pcLoadSig(); } catch(e){ pcMsg('err', '❌ ' + esc(errText(e))); }
-  var h = '<div class="rp-filters">' + pcFundSel('pcPFund', 'pcPLoad') + '<span style="flex:1"></span><button class="pc-big purple" onclick="pcWpExcel()">⬇ Excel — Working Paper</button><button class="pc-big green" onclick="pcPrintRpci()">🧾 Generate RPCI</button></div>' +
-    (pcIsMgr() ? '<details class="rp-cols"><summary>✎ RPCI signatories</summary><div style="padding:6px 12px 12px"><div class="ap-grid">' +
-      PC_SIG_KEYS.map(function(k){ return apField(k[1], 'pcS_' + k[0], PC.sig[k[0]] || ''); }).join('') +
-      '</div><button class="ap-btn green" onclick="pcSigSave()">💾 Save signatories</button></div></details>' : '') +
+  await pcLoadFunds();
+  var h = '<div class="rp-filters">' + pcFundSel('pcPFund', 'pcPLoad') +
+      '<div class="ap-f" style="min-width:260px"><label>Type of inventory (Generate RPCI)</label><select id="pcRpciCat"><option value="">All types</option></select></div>' +
+      '<span style="flex:1"></span><button class="pc-big purple" onclick="pcWpExcel()">⬇ Excel — Working Paper</button>' +
+      '<button class="pc-big green" onclick="pcPrintRpci()">🧾 Generate RPCI</button><button class="pc-big blue" onclick="pcPrintSummary()">📊 Summary Report</button></div>' +
+    (pcIsMgr() ? '<details class="rp-cols"><summary>✎ RPCI signatories and format</summary><div style="padding:6px 12px 12px"><div class="ap-grid">' +
+      PC_SIG_KEYS.map(function(k){ return apField(k[1], 'pcS_' + k[0], PC.sig[k[0]] || ''); }).join('') + '</div>' +
+      '<div class="ap-h" style="margin-top:10px">Format</div>' +
+      PC_FMT_KEYS.map(function(k){ return '<div class="ap-f"><label>' + esc(k[1]) + '</label><textarea id="pcS_' + k[0] + '" rows="' + k[2] + '" style="width:100%;font-family:inherit;font-size:.82rem">' + esc(pcFmt(k[0])) + '</textarea></div>'; }).join('') +
+      '<button class="ap-btn green" onclick="pcSigSave()">💾 Save signatories and format</button></div></details>' : '') +
     '<div id="pcPOut"></div>';
   document.getElementById('pcBody').innerHTML = h; pcPLoad();
 }
 function pcSigSave(){
-  var p = {}; PC_SIG_KEYS.forEach(function(k){ p[k[0]] = document.getElementById('pcS_' + k[0]).value; });
-  pcDo('rpci_save_settings', { p: p }, function(){ return 'RPCI signatories saved.'; }, function(){ return pcLoadSig(); });
+  var p = {}; PC_SIG_KEYS.concat(PC_FMT_KEYS).forEach(function(k){ var el = document.getElementById('pcS_' + k[0]); if (el) p[k[0]] = el.value; });
+  pcDo('rpci_save_settings', { p: p }, function(){ return 'RPCI signatories and format saved.'; }, function(){ return pcLoadSig(); });
 }
+async function pcRepOf(f){ var r = await sb.rpc('rpci_report', { p_period: PC.per.id, p_fund: f }); if (r.error) throw r.error; return r.data || []; }
 async function pcPLoad(){
   PC.fund = document.getElementById('pcPFund').value;
   document.getElementById('pcPOut').innerHTML = '<div class="ap-empty">Loading…</div>';
-  try { var r = await sb.rpc('rpci_report', { p_period: PC.per.id, p_fund: PC.fund }); if (r.error) throw r.error; PC.rep = r.data || []; }
-  catch(e){ pcMsg('err', '❌ ' + esc(errText(e))); return; }
-  var tv = PC.rep.reduce(function(a, x){ return a + Number(x.diff_value || 0); }, 0);
+  try { PC.rep = await pcRepOf(PC.fund); } catch(e){ pcMsg('err', '❌ ' + esc(errText(e))); return; }
+  var tv = PC.rep.reduce(function(a, x){ return a + Number(x.diff_value || 0); }, 0), tc = PC.rep.reduce(function(a, x){ return a + pcTC(x); }, 0);
   var mms = PC.rep.filter(function(x){ return !pcRepAcc(x); }), acc = PC.rep.filter(pcRepAcc);
-  var tbl = function(rows){ return '<div class="ap-scroll" style="max-height:600px"><table class="ap-tbl"><tr><th>Article</th><th>Description</th><th>Stock No.</th><th>Unit</th><th style="text-align:right">Unit value</th><th style="text-align:right">Balance per card</th><th style="text-align:right">On hand per count</th><th style="text-align:right">Short/Over qty</th><th style="text-align:right">Short/Over value</th><th>Remarks</th></tr>' +
-      rows.map(function(x){ var d = Number(x.diff_qty);
-        return '<tr><td>' + esc(x.article || '') + '</td><td>' + esc(x.description || '') + '</td><td>' + esc(x.item_code) + '</td><td>' + esc(x.uom || '') + '</td><td style="text-align:right" title="' + esc(String(x.unit_value)) + '">' + pcP(x.unit_value) + '</td>' +
+  var tbl = function(rows){ return '<div class="ap-scroll" style="max-height:600px"><table class="ap-tbl"><tr><th>Type</th><th>Description</th><th>Stock No.</th><th>Unit</th><th style="text-align:right">Unit value</th><th style="text-align:right">Balance per card</th><th style="text-align:right">On hand per count</th><th style="text-align:right">Short/Over qty</th><th style="text-align:right">Short/Over value</th><th style="text-align:right">Total count</th><th>Remarks</th></tr>' +
+      rows.map(function(x){ var d = Number(x.diff_qty), t = pcTypeOf(x);
+        return '<tr><td title="' + esc(t.title) + '">' + esc(t.article) + '</td><td>' + esc(x.description || '') + '</td><td>' + esc(x.item_code) + '</td><td>' + esc(x.uom || '') + '</td><td style="text-align:right" title="' + esc(String(x.unit_value)) + '">' + pcP(x.unit_value) + '</td>' +
           '<td style="text-align:right">' + pcN(x.card_qty) + '</td><td style="text-align:right">' + pcN(x.count_qty) + '</td><td style="text-align:right" class="' + (d < 0 ? 'rp-out' : d > 0 ? 'rp-in' : '') + '">' + (d ? pcN(d) : '') + '</td>' +
-          '<td style="text-align:right">' + (d ? pcP(x.diff_value) : '') + '</td><td>' + esc(x.remarks || '') + '</td></tr>'; }).join('') +
-      '<tr style="font-weight:800;background:#eef2f7"><td colspan="8" style="text-align:right">TOTAL</td><td style="text-align:right">' + pcP(rows.reduce(function(a, x){ return a + Number(x.diff_value || 0); }, 0)) + '</td><td></td></tr></table></div>'; };
-  document.getElementById('pcPOut').innerHTML = (PC.per.status !== 'POSTED' ? '<div class="ap-hint">Not posted yet — Balance per Card is the system now; it stays fixed once posted (step 8). Unit value = the accounting average cost (TOTAL COST ÷ QTY), else the MMS cost.</div>' : '') +
-    '<div style="margin:0 0 10px"><span class="ap-tag">' + PC.rep.length + ' item(s)</span> <span class="ap-tag ' + (Math.abs(tv) < 0.01 ? 'ok' : 'warn') + '">Shortage/Overage ₱' + pcP(tv) + '</span></div>' +
+          '<td style="text-align:right">' + (d ? pcP(x.diff_value) : '') + '</td><td style="text-align:right">' + pcP(pcTC(x)) + '</td><td>' + esc(x.remarks || '') + '</td></tr>'; }).join('') +
+      '<tr style="font-weight:800;background:#eef2f7"><td colspan="8" style="text-align:right">TOTAL</td><td style="text-align:right">' + pcP(rows.reduce(function(a, x){ return a + Number(x.diff_value || 0); }, 0)) + '</td><td style="text-align:right">' + pcP(rows.reduce(function(a, x){ return a + pcTC(x); }, 0)) + '</td><td></td></tr></table></div>'; };
+  document.getElementById('pcPOut').innerHTML = (PC.per.status !== 'POSTED' ? '<div class="ap-hint">Not posted yet — Balance per Card is the system now; it stays fixed once posted (step 8). Unit value = the accounting average cost (TOTAL COST ÷ QTY), else the MMS cost. Total count = On hand per count × Unit value.</div>' : '') +
+    '<div style="margin:0 0 10px"><span class="ap-tag">' + PC.rep.length + ' item(s)</span> <span class="ap-tag ' + (Math.abs(tv) < 0.01 ? 'ok' : 'warn') + '">Shortage/Overage ₱' + pcP(tv) + '</span> <span class="ap-tag">Total count ₱' + pcP(tc) + '</span></div>' +
     '<div class="ap-h">📋 RPCI Working Paper — MMS items (' + mms.length + ')</div>' + (mms.length ? tbl(mms) : '<div class="ap-empty">No stock of this fund.</div>') +
     (acc.length ? '<div class="ap-h" style="margin-top:16px">📒 Per accounting records — not in MMS (' + acc.length + ')</div><div class="ap-hint">For the RPCI only — these do not change the MMS stock. Accounting reconciles them (6 Accounting → "Accounting only").</div>' + tbl(acc) : '');
+  pcRepCatFill();
 }
-function pcRepAcc(x){ return /NOT IN MMS/.test(x.remarks || '') && !x.article; }
+function pcTC(x){ return Math.round(Number(x.count_qty || 0) * Number(x.unit_value || 0) * 100) / 100; }
+function pcRepGroups(rows){ var g = {}; rows.forEach(function(x){ var t = pcTypeOf(x); (g[t.code] = g[t.code] || []).push(x); });
+  return PC_TYPES.filter(function(t){ return g[t.code]; }).map(function(t){ return { t: t, rows: g[t.code].slice().sort(function(a, b){ return String(a.description || '').localeCompare(String(b.description || '')) || String(a.item_code).localeCompare(String(b.item_code)); }) }; }); }
+function pcRepCatFill(){ var sel = document.getElementById('pcRpciCat'); if (!sel) return; var cur = sel.value, gs = pcRepGroups(PC.rep || []);
+  var nscm = PC.fund === 'NSCM';
+  sel.innerHTML = '<option value="">' + (nscm ? 'NSCM — RPCI + RPCSEP (all types)' : 'All types — ' + gs.length + ' report(s)') + '</option>' + (nscm ? '' : gs.map(function(g){ return '<option value="' + g.t.code + '"' + (g.t.code === cur ? ' selected' : '') + '>' + esc(g.t.file) + ' (' + g.rows.length + ')</option>'; }).join('')); }
 function pcWpExcel(){
   if (!PC.rep) return;
-  var aoa = [['Article','Description','Stock No.','Unit','Unit value','Balance per card','On hand per count','Short/Over qty','Short/Over value','Remarks','Source']];
-  PC.rep.forEach(function(x){ aoa.push([x.article || '', x.description || '', x.item_code, x.uom || '', Number(x.unit_value), Number(x.card_qty), Number(x.count_qty), Number(x.diff_qty), Number(x.diff_value), x.remarks || '', pcRepAcc(x) ? 'ACCOUNTING ONLY' : 'MMS']); });
+  var aoa = [['Type of inventory','Article','Description','Stock No.','Unit','Unit value','Balance per card','On hand per count','Short/Over qty','Short/Over value','Total count','Remarks','Source']];
+  pcRepGroups(PC.rep).forEach(function(g){ g.rows.forEach(function(x){ aoa.push([g.t.title, g.t.article, x.description || '', x.item_code, x.uom || '', Number(x.unit_value), Number(x.card_qty), Number(x.count_qty), Number(x.diff_qty), Number(x.diff_value), pcTC(x), x.remarks || '', pcRepAcc(x) ? 'ACCOUNTING ONLY' : 'MMS']); }); });
   var ws = XLSX.utils.aoa_to_sheet(aoa), wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'RPCI Working Paper');
   XLSX.writeFile(wb, 'RPCI Working Paper ' + PC.per.unit + ' ' + PC.fund + '.xlsx');
 }
-function pcPrintRpci(){
-  if (!PC.rep){ return; }
+// numbers like the SPMC reports: 0 → "-", negative → (1,234.00)
+function pcAcc(v, dec){ var n = Math.round(Number(v || 0) * 100) / 100; if (!n) return '-'; var d = dec != null ? dec : (Math.abs(n % 1) > 0.000001 ? 2 : 0);
+  var s = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); return n < 0 ? '(' + s + ')' : s; }
+function pcAsAt(d){ var m = ['JANUARY','FEBRUARY','MARCH','APRIL','MAY','JUNE','JULY','AUGUST','SEPTEMBER','OCTOBER','NOVEMBER','DECEMBER'], p = String(d).slice(0, 10).split('-'); return m[+p[1] - 1] + ' ' + (+p[2]) + ', ' + p[0]; }
+function pcAsOf(d){ var s = pcAsAt(d); return s.charAt(0) + s.slice(1, s.indexOf(' ')).toLowerCase() + s.slice(s.indexOf(' ')); }
+// one RPCI / RPCSEP document: pages of rows (estimated heights), header on page 1, footer "Page x of y"
+function pcRpciDoc(o){
+  // o: { semi, title, fundLabel, groups:[{t, rows}], sections(bool), sign(bool) }
   var S = function(k){ return esc(PC.sig[k] || ''); }, p = PC.per;
+  var head = pcFmt('rpci_header').split(/\n/).filter(Boolean), last = head.pop();
+  var form = pcFmt(o.semi ? 'rpci_form_sep' : 'rpci_form_rpci').split('|').map(function(x){ return x.trim(); });
+  var thead = '<tr><th rowspan="2" style="width:9%">Article</th><th rowspan="2">Description</th><th rowspan="2" style="width:6.5%">Stock<br>Number</th><th rowspan="2" style="width:5.5%">Unit of<br>Measure</th><th rowspan="2" style="width:7%">Unit Value</th>' +
+    '<th style="width:7%">Balance Per Card</th><th style="width:7%">On Hand Per Count</th><th colspan="2">Shortage/Overage</th><th rowspan="2" style="width:8.5%">Total Count</th><th rowspan="2" style="width:11%">Remarks</th></tr>' +
+    '<tr><th>(Quantity)</th><th>(Quantity)</th><th style="width:6%">Quantity</th><th style="width:8%">Value</th></tr>';
+  var lines = function(s, per){ return Math.max(1, Math.ceil(String(s || '').length / per)); };
+  var items = [], tot = { c: 0, n: 0, dq: 0, dv: 0, tc: 0 };
+  o.groups.forEach(function(g){
+    var st = { c: 0, n: 0, dq: 0, dv: 0, tc: 0 };
+    if (o.sections) items.push({ h: 0.2, html: '<tr class="sec"><td colspan="11">' + esc(g.t.sum.toUpperCase()) + '</td></tr>' });
+    g.rows.forEach(function(x){
+      var tc = pcTC(x); [['c', x.card_qty], ['n', x.count_qty], ['dq', x.diff_qty], ['dv', x.diff_value], ['tc', tc]].forEach(function(k){ st[k[0]] += Number(k[1] || 0); tot[k[0]] += Number(k[1] || 0); });
+      var h = 0.06 + 0.125 * Math.max(lines(x.description, 62), lines(x.remarks, 20), lines(g.t.article, 20));
+      items.push({ h: h, html: '<tr><td>' + esc(g.t.article) + '</td><td>' + esc(x.description || '') + '</td><td class="ct">' + esc(String(x.item_code || '').replace(/^\?.*/, '')) + '</td><td class="ct">' + esc(x.uom || '') + '</td>' +
+        '<td class="n">' + pcAcc(x.unit_value, 2) + '</td><td class="n">' + pcAcc(x.card_qty) + '</td><td class="n">' + pcAcc(x.count_qty) + '</td><td class="n">' + pcAcc(x.diff_qty) + '</td><td class="n">' + pcAcc(x.diff_value, 2) + '</td>' +
+        '<td class="n">' + pcAcc(tc, 2) + '</td><td class="rm">' + esc(x.remarks || '') + '</td></tr>' });
+    });
+    if (o.sections) items.push({ h: 0.2, html: '<tr class="sub"><td></td><td>TOTAL</td><td></td><td></td><td></td><td class="n">' + pcAcc(st.c) + '</td><td class="n">' + pcAcc(st.n) + '</td><td class="n">' + pcAcc(st.dq) + '</td><td class="n">' + pcAcc(st.dv, 2) + '</td><td class="n">' + pcAcc(st.tc, 2) + '</td><td></td></tr>' });
+  });
+  items.push({ h: 0.26, html: '<tr class="tot"><td>' + (o.sections ? 'TOTAL' : '') + '</td><td style="text-align:right">' + (o.sections ? '' : 'TOTAL') + '</td><td></td><td></td><td></td><td class="n">' + pcAcc(tot.c) + '</td><td class="n">' + pcAcc(tot.n) + '</td><td class="n">' + pcAcc(tot.dq) + '</td><td class="n">' + pcAcc(tot.dv, 2) + '</td><td class="n">' + pcAcc(tot.tc, 2) + '</td><td></td></tr>' });
+  var top = '<div class="ap66">Appendix 66</div><div class="hd">' + head.map(function(l){ return '<div>' + esc(l) + '</div>'; }).join('') + '<div class="b">' + esc(last || '') + '</div></div>' +
+    '<div class="ttl">' + (o.semi ? 'REPORT ON THE PHYSICAL COUNT OF SEMI-EXPENDABLE PROPERTY' : 'REPORT ON THE PHYSICAL COUNT OF INVENTORIES') + '</div>' +
+    '<div class="ty"><u>&nbsp;&nbsp;&nbsp;&nbsp;' + esc(o.title) + '&nbsp;&nbsp;&nbsp;&nbsp;</u></div><div class="sm">(Type of Inventory Item)</div>' +
+    '<div class="asat">As at <u>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;' + esc(pcAsAt(p.as_of)) + '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</u></div>' +
+    '<div class="fc">Fund Cluster : <u>&nbsp;' + esc(o.fundLabel) + '&nbsp;</u></div>' +
+    '<div class="fw">For which <u class="b">&nbsp;' + (S('rpci_off_name') || '__________') + (S('rpci_off_pos') ? ', ' + S('rpci_off_pos') : '') + '&nbsp;</u>, <u class="b">&nbsp;' + (S('rpci_entity') || '__________') + '&nbsp;</u> is accountable, having assumed such accountability on <u class="b">&nbsp;' + (S('rpci_off_date') || '__________') + '&nbsp;</u>.</div>';
+  var sign = '';
+  if (o.sign){
+    var who = function(n, pos, extra){ return n ? '<div class="sg"><div class="nm">' + n + '</div><div>' + pos + '</div>' + (extra ? '<div class="b">' + extra + '</div>' : '') + '</div>' : ''; };
+    sign = '<table class="sig"><tr><td style="width:42%">Certified Correct by:<div class="sgrow">' + who(S('rpci_cc1_name'), S('rpci_cc1_pos'), 'Inventory Chairman') + who(S('rpci_cc2_name'), S('rpci_cc2_pos')) + '</div>' +
+      (S('rpci_cc3_name') ? '<div class="sgrow">' + who(S('rpci_cc3_name'), S('rpci_cc3_pos')) + '</div>' : '') + '<div class="sm2">Signature over Printed Name of Inventory Committee Chair and Members</div></td>' +
+      '<td style="width:30%">Approved by:' + who(S('rpci_app_name') || '&nbsp;', S('rpci_app_pos') || 'Signature over Printed Name of Head of Agency/Entity or Authorized Representative') + '</td>' +
+      '<td style="width:28%">Verified by:' + who(S('rpci_ver_name') || '&nbsp;', S('rpci_ver_pos') || 'Signature over Printed Name of COA Representative') + '</td></tr></table>';
+  }
+  // paginate: usable 7.05in a page; page 1 loses 2.45in to the header; each page has the column header (0.5in)
+  var pages = [], cur = [], room = 7.1 - 2.3 - 0.45;
+  items.forEach(function(it){ if (it.h > room && cur.length){ pages.push(cur); cur = []; room = 7.1 - 0.45; } cur.push(it.html); room -= it.h; });
+  if (o.sign && room < 1.35 && cur.length){ pages.push(cur); cur = []; }
+  pages.push(cur);
+  var n = pages.length;
+  return pages.map(function(rows, i){
+    return '<div class="pg">' + (i === 0 ? top : '') + (rows.length ? '<table class="g"><colgroup>' + [9, 26, 6, 5.5, 7, 7, 7, 6, 8, 8.5, 10].map(function(w){ return '<col style="width:' + w + '%">'; }).join('') + '</colgroup><thead>' + thead + '</thead><tbody>' + rows.join('') + '</tbody></table>' : '') + (i === n - 1 ? sign : '') +
+      '<div class="ft"><span>' + esc(form[0] || '') + '</span><span>' + esc(form[1] || '') + '</span><span>' + esc(form[2] || '') + '&nbsp;&nbsp;&nbsp;&nbsp;Page ' + (i + 1) + ' of ' + n + '</span></div></div>';
+  }).join('');
+}
+var PC_PRINT_CSS = '@page{size:13in 8.5in;margin:.35in .4in}body{font-family:Calibri,Carlito,Arial,Helvetica,sans-serif;font-size:10px;color:#000;margin:0}' +
+  '.pg{position:relative;height:7.78in;page-break-after:always;overflow:hidden}.pg:last-child{page-break-after:auto}' +
+  '.ap66{text-align:right;font-style:italic;font-size:9px}.hd{text-align:center;font-size:11px;line-height:1.3}.b{font-weight:700}.ttl{text-align:center;font-weight:700;font-size:13px;margin-top:10px}' +
+  '.ty{text-align:center;font-weight:700;font-size:11px;margin-top:4px}.sm{text-align:center;font-size:8.5px}.asat{text-align:center;font-weight:700;font-size:11px;margin-top:4px}' +
+  '.fc{font-size:9px;margin-top:10px}.fw{font-size:11px;margin:10px 0 10px}' +
+  'table.g{width:100%;border-collapse:collapse;table-layout:fixed}table.g th,table.g td{border-left:1px solid #000;border-right:1px solid #000;padding:2px 4px;vertical-align:bottom}' +
+  'table.g th{border:1px solid #000;font-size:9px;font-weight:700;text-align:center;vertical-align:middle}table.g td{font-size:9px}table.g tbody tr:first-child td{padding-top:8px}' +
+  '.n{text-align:right;white-space:nowrap}.ct{text-align:center}.rm{font-size:8.5px}tr.sec td{font-weight:700;padding-top:8px}tr.sub td{font-weight:700;border-top:1px solid #000;border-bottom:1px solid #000;background:#f2f2f2}' +
+  'tr.tot td{font-weight:700;border-top:2px solid #000;border-bottom:2px solid #000}' +
+  '.ft{position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:space-between;font-size:9px}' +
+  'table.sig{width:100%;margin-top:22px;font-size:9.5px}table.sig td{vertical-align:top;padding:0 10px}.sgrow{display:flex;gap:30px}.sg{text-align:center;margin-top:26px;min-width:170px}.sg .nm{font-weight:700;border-top:1px solid #000;padding-top:2px}.sm2{font-size:8.5px;margin-top:14px}' +
+  'table.s{width:100%;border-collapse:collapse;font-size:10px}table.s th,table.s td{border:1px solid #000;padding:2px 6px}table.s th{font-weight:700}table.s .n{text-align:right}';
+function pcOpenPrint(title, body){
   var w = window.open('', '_blank'); if (!w){ pcMsg('err', 'Please allow pop-ups for this site to print.'); return; }
-  var sigBox = function(name, pos, cap){ return '<td style="width:33%;vertical-align:top;padding:4px 10px"><div>' + cap + '</div><div style="height:34px"></div><div style="text-align:center;font-weight:700;border-bottom:1px solid #000">' + (name || '&nbsp;') + '</div><div style="text-align:center;font-size:9.5px">' + (pos || '&nbsp;') + '</div></td>'; };
-  var cc = [1,2,3].filter(function(n){ return PC.sig['rpci_cc' + n + '_name']; }).map(function(n){ return '<div style="text-align:center;font-weight:700;border-bottom:1px solid #000;margin-top:22px">' + S('rpci_cc' + n + '_name') + '</div><div style="text-align:center;font-size:9.5px">' + S('rpci_cc' + n + '_pos') + '</div>'; }).join('');
-  if (!cc) cc = '<div style="height:34px"></div><div style="border-bottom:1px solid #000">&nbsp;</div><div style="text-align:center;font-size:9.5px">Signature over Printed Name of Inventory Committee Chair and Members</div>';
-  var tot = PC.rep.reduce(function(a, x){ return a + Number(x.diff_value || 0); }, 0);
-  var body = PC.rep.map(function(x){ var d = Number(x.diff_qty);
-    return '<tr><td>' + esc(x.article || '') + '</td><td>' + esc(x.description || '') + '</td><td class="ct">' + esc(x.item_code) + '</td><td class="ct">' + esc(x.uom || '') + '</td><td class="n">' + pcP(x.unit_value) + '</td>' +
-      '<td class="n">' + pcN(x.card_qty) + '</td><td class="n">' + pcN(x.count_qty) + '</td><td class="n">' + (d ? pcN(d) : '') + '</td><td class="n">' + (d ? pcP(x.diff_value) : '') + '</td><td>' + esc(x.remarks || '') + '</td></tr>'; }).join('');
-  var html = '<div style="text-align:right;font-style:italic;font-size:10px">Appendix 66</div>' +
-    '<div style="text-align:center;font-weight:700;font-size:14px;margin-top:4px">REPORT ON THE PHYSICAL COUNT OF INVENTORIES</div>' +
-    '<div style="text-align:center;margin-top:4px"><u>&nbsp;' + [S('rpci_inv_type'), esc(p.unit)].filter(Boolean).join(' — ') + '&nbsp;</u></div><div style="text-align:center;font-size:9.5px">(Type of Inventory Item)</div>' +
-    '<div style="text-align:center;margin-top:4px">As at <u>&nbsp;' + esc(toMDY(p.as_of)) + '&nbsp;</u></div>' +
-    '<div style="margin-top:10px">Fund Cluster: <u>&nbsp;' + esc(PC.fund) + '&nbsp;</u></div>' +
-    '<div style="margin:8px 0 8px">For which <u>&nbsp;' + (S('rpci_off_name') || '_______________') + '&nbsp;</u>, <u>&nbsp;' + (S('rpci_off_pos') || '_______________') + '&nbsp;</u>, <u>&nbsp;' + (S('rpci_entity') || '_______________') + '&nbsp;</u> is accountable, having assumed such accountability on <u>&nbsp;' + (S('rpci_off_date') || '_______________') + '&nbsp;</u>.' +
-      '<div style="display:flex;font-size:9px;font-style:italic;gap:40px;margin-left:60px">(Name of Accountable Officer) (Official Designation) (Entity Name) (Date of Assumption)</div></div>' +
-    '<table class="g"><thead><tr><th rowspan="2" style="width:9%">Article</th><th rowspan="2">Description</th><th rowspan="2" style="width:8%">Stock Number</th><th rowspan="2" style="width:6%">Unit of Measure</th><th rowspan="2" style="width:8%">Unit Value</th>' +
-      '<th style="width:8%">Balance Per Card</th><th style="width:8%">On Hand Per Count</th><th colspan="2">Shortage/Overage</th><th rowspan="2" style="width:14%">Remarks</th></tr>' +
-      '<tr><th>(Quantity)</th><th>(Quantity)</th><th style="width:6%">Quantity</th><th style="width:8%">Value</th></tr></thead><tbody>' + body +
-      '<tr><td colspan="8" style="text-align:right;font-weight:700">TOTAL</td><td class="n" style="font-weight:700">' + pcP(tot) + '</td><td></td></tr></tbody></table>' +
-    '<table style="width:100%;margin-top:14px;border-collapse:collapse;page-break-inside:avoid"><tr>' +
-      '<td style="width:34%;vertical-align:top;padding:4px 10px"><div>Certified Correct by:</div>' + cc + '</td>' +
-      sigBox(S('rpci_app_name'), S('rpci_app_pos') || 'Signature over Printed Name of Head of Agency/Entity or Authorized Representative', 'Approved by:') +
-      sigBox(S('rpci_ver_name'), S('rpci_ver_pos') || 'Signature over Printed Name of COA Representative', 'Verified by:') + '</tr></table>';
-  var css = '@page{size:13in 8.5in;margin:.4in}body{font-family:Arial,Helvetica,sans-serif;font-size:10.5px;color:#000;margin:0}' +
-    'table.g{width:100%;border-collapse:collapse}table.g thead{display:table-header-group}table.g th,table.g td{border:1px solid #000;padding:3px 4px}table.g th{font-size:9.5px}' +
-    '.n{text-align:right}.ct{text-align:center}tr{page-break-inside:avoid}';
-  w.document.open();
-  w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>RPCI ' + esc(p.unit) + ' ' + esc(PC.fund) + '</title><style>' + css + '</style></head><body>' + html + '</body></html>');
-  w.document.close(); w.focus(); setTimeout(function(){ w.print(); }, 300);
+  w.document.open(); w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>' + PC_PRINT_CSS + '</style></head><body>' + body + '</body></html>');
+  w.document.close(); w.focus(); setTimeout(function(){ w.print(); }, 400);
+}
+function pcPrintRpci(){
+  if (!PC.rep) return;
+  var want = (document.getElementById('pcRpciCat') || {}).value || '', gs = pcRepGroups(PC.rep), body = '';
+  if (PC.fund === 'NSCM'){
+    var ord = ['MEDICAL', 'OFFICE', 'OTHER', 'DRUGS', 'FOOD', 'ACC', 'NONACC'], oi = function(g){ var i = ord.indexOf(g.t.code); return i < 0 ? 99 : i; };
+    var sup = gs.filter(function(g){ return g.t.kind === 'RPCI'; }).sort(function(a, b){ return oi(a) - oi(b); }), sep = gs.filter(function(g){ return g.t.kind === 'SEP'; });
+    if (sup.length) body += pcRpciDoc({ semi: false, title: pcFmt('rpci_nscm_title'), fundLabel: pcFundLong('NSCM'), groups: sup, sections: true, sign: true });
+    if (sep.length) body += pcRpciDoc({ semi: true, title: sep.length === 1 ? sep[0].t.title.toUpperCase() : 'SEMI-EXPENDABLE EQUIPMENT', fundLabel: pcFundLong('NSCM', true), groups: sep, sections: sep.length > 1, sign: true });
+  } else {
+    gs.filter(function(g){ return !want || g.t.code === want; }).forEach(function(g){
+      body += pcRpciDoc({ semi: g.t.kind === 'SEP', title: g.t.title, fundLabel: pcFundLong(PC.fund), groups: [g], sections: false, sign: false }); });
+  }
+  if (!body){ pcMsg('err', 'Nothing to print for this fund / type.'); return; }
+  var fn = (PC.fund.match(/\((\d+)\)/) || [])[1]; fn = fn ? ('0' + fn).slice(-2) : PC.fund;
+  pcOpenPrint((PC.fund === 'NSCM' ? 'RPCI NSCM Newborn' : 'RPCI - ' + (want ? pcType(want).file : 'all types') + ' ' + fn) + ' - ' + pcAsAt(PC.per.as_of), body);
+}
+// Summary Report of Inventory of Hospital Supplies and Semi-Expendables (SPMC: per fund; NSCM: one column)
+async function pcPrintSummary(){
+  var funds = (PC.funds && PC.funds.length) ? PC.funds : PO_FUNDS;
+  var w = window.open('', '_blank'); if (!w){ pcMsg('err', 'Please allow pop-ups for this site to print.'); return; }
+  w.document.write('<p style="font-family:Arial">Loading the RPCI of every fund…</p>');
+  var data = {};
+  try { for (var i = 0; i < funds.length; i++) data[funds[i]] = await pcRepOf(funds[i]); }
+  catch(e){ w.close(); pcMsg('err', '❌ ' + esc(errText(e))); return; }
+  var S = function(k){ return esc(PC.sig[k] || ''); };
+  var val = function(f, code){ return (data[f] || []).filter(function(x){ return pcTypeOf(x).code === code; }).reduce(function(a, x){ return a + pcTC(x); }, 0); };
+  var cols = PC_FUND_ORDER.concat(funds.filter(function(f){ return f !== 'NSCM' && PC_FUND_ORDER.indexOf(f) === -1; }));
+  var head2 = function(k){ var l = pcFmt(k).split(/\n/); return '<div style="text-align:center;font-weight:700;font-size:13px">' + esc(l[0] || '') + '</div><div style="text-align:center;font-size:10px">' + esc(l.slice(1).join(' ')) + '</div>' +
+    '<div style="text-align:center;font-weight:700;font-size:13px;margin-top:14px">Summary Report of Inventory of Hospital Supplies and Semi-Expendables</div><div style="text-align:center;font-size:10px;margin-bottom:12px">As of ' + esc(pcAsOf(PC.per.as_of)) + '</div>'; };
+  var who = function(n, pos, extra){ return '<div class="sg"><div class="nm">' + (n || '&nbsp;') + '</div><div>' + (pos || '') + '</div>' + (extra ? '<div class="b">' + extra + '</div>' : '') + '</div>'; };
+  var sign = '<table class="sig"><tr><td style="width:55%">Certified Correct by:<div class="sgrow">' + who(S('rpci_cc1_name'), S('rpci_cc1_pos'), 'Inventory Chairman') + who(S('rpci_cc2_name'), S('rpci_cc2_pos')) + '</div></td>' +
+    '<td style="width:45%">Verified by:<div class="sgrow">' + who(S('rpci_app_name'), S('rpci_app_pos') || 'Signature over Printed Name of Head of Agency/ Entity or Authorized Representative') + who(S('rpci_ver_name'), S('rpci_ver_pos') || 'Signature over Printed Name of COA Representative') + '</div></td></tr></table>';
+  var gt = cols.map(function(){ return 0; }), all = 0;
+  var spmc = '<div class="pg" style="height:auto">' + head2('rpci_sum_spmc') + '<table class="s"><tr><th>Classification of Accounts</th><th colspan="' + cols.length + '">Physical Inventory Count</th><th rowspan="2">TOTAL</th></tr>' +
+    '<tr><th>INVENTORY</th>' + cols.map(function(f){ return '<th>' + esc(PC_FUND_COL[f] || f) + '</th>'; }).join('') + '</tr>' +
+    PC_TYPES.map(function(t){ var rt = 0; var tds = cols.map(function(f, j){ var v = val(f, t.code); gt[j] += v; rt += v; return '<td class="n">' + pcAcc(v, 2) + '</td>'; }).join(''); all += rt;
+      return '<tr><td>' + esc(t.sum) + '</td>' + tds + '<td class="n b">' + pcAcc(rt, 2) + '</td></tr>'; }).join('') +
+    '<tr class="b"><td style="text-align:center">GRAND TOTAL</td>' + gt.map(function(v){ return '<td class="n" style="border-bottom:3px double #000">' + pcAcc(v, 2) + '</td>'; }).join('') + '<td class="n" style="border-bottom:3px double #000">' + pcAcc(all, 2) + '</td></tr></table>' + sign + '</div>';
+  var nscm = '';
+  if (data.NSCM && data.NSCM.length){
+    var nt = 0, rows = PC_TYPES.map(function(t){ var v = val('NSCM', t.code); nt += v; return v ? '<tr><td>' + esc(t.sum) + '</td><td class="n">' + pcAcc(v, 2) + '</td></tr>' : ''; }).join('');
+    nscm = '<div class="pg" style="height:auto;page-break-before:always">' + head2('rpci_sum_nscm') + '<table class="s" style="width:70%;margin:0 auto"><tr><th>Classification of Accounts</th><th>Physical Inventory Count</th></tr>' + rows +
+      '<tr class="b"><td style="text-align:center">GRAND TOTAL</td><td class="n" style="border-bottom:3px double #000">' + pcAcc(nt, 2) + '</td></tr></table>' + sign + '</div>';
+  }
+  w.document.open(); w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Summary Report of Inventory - ' + esc(pcAsAt(PC.per.as_of)) + '</title><style>' + PC_PRINT_CSS + '</style></head><body>' + spmc + nscm + '</body></html>');
+  w.document.close(); w.focus(); setTimeout(function(){ w.print(); }, 400);
 }
 
 // ── 7 Post / beginning balance ───────────────────────────────────────────────────
