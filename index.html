@@ -2053,20 +2053,30 @@ function pcSheetLocs(rows){ var a = []; rows.forEach(function(r){ var l = pcLocN
 // ── 1 Pre-count Sheet ──────────────────────────────────────────────────────────
 async function pcPre(){
   try { await pcLoadSheet(true); await pcLoadLocs(); } catch(e){ pcMsg('err', '❌ ' + esc(errText(e))); return; }
-  var locs = PC.locs.map(function(l){ return pcLocName(l.location); }), ed = pcIsMgr() && pcOpen();
-  var h = '<div class="ap-h" style="display:flex;justify-content:space-between;align-items:center">Locations in this count (' + locs.length + ')' +
+  // ALL UNITS count: pick the stock unit first → its locations → its Pre-count Sheet (update 112)
+  var units = []; PC.sheet.forEach(function(r){ if (r.stock_unit && units.indexOf(r.stock_unit) === -1) units.push(r.stock_unit); }); units.sort();
+  if (PC.punit && units.indexOf(PC.punit) === -1) PC.punit = '';
+  var U = PC.punit || '', uRows = PC.sheet.filter(function(r){ return !U || r.stock_unit === U; });
+  var uLocs = pcSheetLocs(uRows), locObjs = PC.locs.filter(function(l){ return !U || uLocs.indexOf(pcLocName(l.location)) !== -1; });
+  var locs = locObjs.map(function(l){ return pcLocName(l.location); }), ed = pcIsMgr() && pcOpen();
+  var uCnt = function(L, what){ var rs = uRows.filter(function(r){ return pcLocName(r.location) === L; }); if (what === 'rows') return rs.length; var s = {}; rs.forEach(function(r){ s[r.item_code] = 1; }); return Object.keys(s).length; };
+  var h = (units.length > 1 || PC.per.unit === 'ALL UNITS' ? '<div class="pc-card" style="padding:12px 16px;margin-bottom:12px"><div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap"><div class="ap-f" style="margin:0;min-width:280px"><label>🏷 Stock unit — pick the unit, then its location</label>' +
+      '<select id="pcPreUnit" onchange="PC.punit=this.value;pcPre()" style="font-weight:700"><option value="">All units (' + units.length + ')</option>' + units.map(function(u){ var n = pcSheetLocs(PC.sheet.filter(function(r){ return r.stock_unit === u; })).length;
+        return '<option value="' + esc(u) + '"' + (u === U ? ' selected' : '') + '>' + esc(u) + ' — ' + n + ' location(s)</option>'; }).join('') + '</select></div>' +
+      '<span class="ap-note" style="padding-bottom:8px">The Pre-count Sheet shows only the items of the unit picked.</span></div></div>' : '') +
+    '<div class="ap-h" style="display:flex;justify-content:space-between;align-items:center">Locations in this count' + (U ? ' — ' + esc(U) : '') + ' (' + locs.length + ')' +
       (ed ? '<button class="ap-btn sm" onclick="pcPeriodForm(\'add\')">+ Add location</button>' : '') + '</div>' +
     '<div class="ap-scroll" style="max-height:340px"><table class="ap-tbl"><tr><th>Location</th><th>Pre-count date</th><th>System balance taken</th><th style="text-align:right">Items</th><th style="text-align:right">Rows</th><th>Pre-count</th><th style="text-align:right">Count rows</th><th></th></tr>' +
-    PC.locs.map(function(l, i){ var L = pcLocName(l.location), canRm = ed && !l.precount_saved && !l.count_rows;
+    locObjs.map(function(l){ var i = PC.locs.indexOf(l), L = pcLocName(l.location), canRm = ed && !l.precount_saved && !l.count_rows;
       return '<tr><td>' + esc(L) + '</td><td>' + (ed ? '<input type="date" value="' + esc(l.precount_date || '') + '" onchange="pcLocDate(' + i + ', this.value)" style="max-width:160px"/>' : esc(l.precount_date ? toMDY(l.precount_date) : '—')) + '</td>' +
-        '<td class="ap-ro">' + esc(l.snapshot_at ? toMDYTime(l.snapshot_at) : '') + '</td><td style="text-align:right">' + l.items_n + '</td><td style="text-align:right">' + l.rows_n + '</td>' +
+        '<td class="ap-ro">' + esc(l.snapshot_at ? toMDYTime(l.snapshot_at) : '') + '</td><td style="text-align:right">' + (U ? uCnt(L) : l.items_n) + '</td><td style="text-align:right">' + (U ? uCnt(L, 'rows') : l.rows_n) + '</td>' +
         '<td>' + (l.precount_saved ? '<span class="ap-tag ok">encoded</span>' : '<span class="ap-tag">not yet</span>') + '</td><td style="text-align:right">' + (l.count_rows || '') + '</td>' +
-        '<td style="white-space:nowrap"><button class="ap-btn sm" data-l="' + esc(L) + '" onclick="pcPrintSheet(\'pre\', this.dataset.l)">🖨 Pre-count Sheet</button>' +
+        '<td style="white-space:nowrap"><button class="ap-btn sm" data-l="' + esc(L) + '" onclick="pcPrintSheet(\'pre\', this.dataset.l, PC.punit)">🖨 Pre-count Sheet</button>' +
         (ed ? ' <button class="ap-btn sm orange" title="Take the system balance of this location again (now)" onclick="pcLocSnap(' + i + ')">↻</button>' : '') +
         (canRm ? ' <button class="ap-btn sm red" title="Take this location out of the count" onclick="pcLocRm(' + i + ')">✕</button>' : '') + '</td></tr>'; }).join('') +
     '</table></div>' +
     '<div class="rp-filters" style="margin-top:12px"><div class="ap-f" style="min-width:260px"><label>Show location</label><select id="pcPreLoc" onchange="pcPreTable()"><option value="">All locations (' + locs.length + ')</option>' + apOpt(locs) + '</select></div>' +
-    '<button class="ap-btn" onclick="pcPrintSheet(\'pre\', document.getElementById(\'pcPreLoc\').value)">🖨 Print Pre-count Sheet (shown)</button></div>' +
+    '<button class="ap-btn" onclick="pcPrintSheet(\'pre\', document.getElementById(\'pcPreLoc\').value, PC.punit)">🖨 Print Pre-count Sheet (shown)</button></div>' +
     '<div id="pcItemsBox"></div>' +
     '<div class="ap-hint">BALANCE = the system balance when the count period was made (one row per item + expiry, per location; locations A → Z). ADVANCE ✓ = the batch came from an Advance. 5 blank rows are added per location for items found there. Only the items in the count are on the sheet.</div>' +
     '<div id="pcPreOut"></div>';
@@ -2128,7 +2138,7 @@ function pcLocRm(i){
 }
 function pcPreTable(){
   var loc = document.getElementById('pcPreLoc').value;
-  var rows = PC.sheet.filter(function(r){ return !loc || pcLocName(r.location) === loc; });
+  var rows = PC.sheet.filter(function(r){ return (!loc || pcLocName(r.location) === loc) && (!PC.punit || r.stock_unit === PC.punit); });
   document.getElementById('pcPreOut').innerHTML = rows.length ? '<div class="ap-scroll"><table class="ap-tbl"><tr><th>Location</th><th>Code</th><th>Item description</th><th>Units</th><th style="text-align:right">Balance</th><th>Expiry</th><th>Advance</th></tr>' +
     rows.map(function(r){ return '<tr><td>' + esc(pcLocName(r.location)) + '</td><td>' + esc(r.item_code) + '</td><td>' + esc(r.description || '') + '</td><td>' + esc(r.uom || '') + '</td><td style="text-align:right">' + pcN(r.system_qty) + '</td><td>' + esc(r.expiry_date ? toMDY(r.expiry_date) : '') + '</td><td>' + (r.is_advance ? '✓' : '') + '</td></tr>'; }).join('') +
     '</table></div>' : '<div class="ap-empty">No stock in the system balance.</div>';
@@ -2141,8 +2151,8 @@ var PC_PRINT_CSS = '@page{size:13in 8.5in;margin:.3in .35in}body{font-family:Ari
   'td.d{font-size:11.5px}.n{text-align:right}.ct{text-align:center}td.b.ck{text-align:center;font-size:22px;font-weight:900;line-height:1}.ln{display:inline-block;border-bottom:1px solid #000;min-width:190px}' +
   '.pg{text-align:right;font-size:10px;margin-top:3px}';
 var PC_PER_PAGE = 20;
-function pcPrintSheet(kind, loc){
-  var rows = (PC.sheet || []).filter(function(r){ return !loc || pcLocName(r.location) === loc; });
+function pcPrintSheet(kind, loc, unit){
+  var rows = (PC.sheet || []).filter(function(r){ return (!loc || pcLocName(r.location) === loc) && (!unit || r.stock_unit === unit); });
   if (kind === 'count') rows = rows.filter(function(r){ return Number(r.precount) !== 0 || Number(r.system_qty) !== 0; });
   var locs = pcSheetLocs(rows); if (!locs.length && loc) locs = [loc];
   if (!locs.length){ pcMsg('err', 'Nothing to print.'); return; }
@@ -2151,7 +2161,7 @@ function pcPrintSheet(kind, loc){
   var html = locs.map(function(L){
     var rs = rows.filter(function(r){ return pcLocName(r.location) === L; });
     var head = '<tr class="hd"><td colspan="2" class="l"></td><td colspan="4" class="c ttl">SOUTHERN PHILIPPINES MEDICAL CENTER</td><td colspan="2"></td></tr>' +
-      '<tr class="hd"><td colspan="2" class="l">LOCATION: <span class="ln">' + esc(L) + '</span></td><td colspan="4" class="c">' + (pre ? 'PRE-COUNT FORM' : 'INVENTORY COUNT FORM') + '</td>' +
+      '<tr class="hd"><td colspan="2" class="l">LOCATION: <span class="ln">' + esc(L) + '</span></td><td colspan="4" class="c">' + (pre ? 'PRE-COUNT FORM' : 'INVENTORY COUNT FORM') + (unit ? ' — ' + esc(unit) : '') + '</td>' +
         '<td colspan="2" class="r">' + (pre ? 'PRE-COUNTED BY:' : 'TEAM MEMBERS:') + ' <span class="ln" style="min-width:230px">&nbsp;</span></td></tr>' +
       '<tr class="hd"><td colspan="2"></td><td colspan="4" class="c">' + (pre ? 'DATE OF PRE-COUNT:' : 'DATE OF COUNT:') + ' <span class="ln" style="min-width:110px">' + (pre ? (function(){ var lo = (PC.locs || []).find(function(x){ return pcLocName(x.location) === L; }); var d = lo ? lo.precount_date : PC.per.precount_date; return d ? esc(toMDY(d)) : '&nbsp;'; })() : '&nbsp;') + '</span></td><td colspan="2"></td></tr>' +
       '<tr class="hd"><td colspan="8" style="height:6px"></td></tr>' +
