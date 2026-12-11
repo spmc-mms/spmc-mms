@@ -1222,7 +1222,7 @@ body .pt-gray{background:linear-gradient(135deg,#aab7b8,#717d7e) !important}
         <table class="tbl">
           <thead><tr>
             <th style="width:26px">#</th><th style="min-width:150px">PO Description</th><th style="min-width:230px">Assigned Code / Item</th><th>Unit</th><th>Ordered</th><th>Balance</th>
-            <th style="width:100px">Qty Received</th><th style="width:100px">Unit Cost</th><th style="width:200px">Expiry Date</th><th class="rc-locc" style="min-width:190px;display:none" title="Where this item is stored (when the items go to different locations)">Location</th><th style="min-width:130px" title="The BRAND delivered">Brand</th><th style="min-width:150px" title="Anything else to note about this item">Remarks</th><th class="rc-bt" style="min-width:130px" title="Batch / Lot number on the box (DRUGS AND MEDS)">Batch/Lot #</th>
+            <th style="width:100px">Qty Received</th><th style="width:100px">Unit Cost</th><th style="width:120px;text-align:right" title="Qty received × Unit cost — check it against the DR / invoice">Total Cost</th><th style="width:200px">Expiry Date</th><th class="rc-locc" style="min-width:190px;display:none" title="Where this item is stored (when the items go to different locations)">Location</th><th style="min-width:130px" title="The BRAND delivered">Brand</th><th style="min-width:150px" title="Anything else to note about this item">Remarks</th><th class="rc-bt" style="min-width:130px" title="Batch / Lot number on the box (DRUGS AND MEDS)">Batch/Lot #</th>
             <th style="width:70px" title="Close out whatever is left of this line's balance">Cancel<br/>Bal.</th><th style="width:90px"></th>
           </tr></thead>
           <tbody id="rcBody"></tbody>
@@ -4394,6 +4394,7 @@ function rcSet(key, field, val){
   var r = rcRow(key); if (!r) return;
   if (field === 'qty' || field === 'cost') val = rcNum(val);
   r[field] = val;
+  if (field === 'qty' || field === 'cost') rcTotUpd_(r);
   if (field === 'noExp' && val) { r.exp = ''; var e = document.getElementById('rcExp' + key); if (e){ e.value=''; e.disabled = true; } }
   if (field === 'noExp' && !val) { var e2 = document.getElementById('rcExp' + key); if (e2) e2.disabled = false; }
   if (field === 'cancel') { var tr = document.getElementById('rcTr' + key); if (tr) tr.style.background = val ? '#fff8ec' : ''; }
@@ -4446,7 +4447,7 @@ function rcRenderRows(){
   var tb = document.getElementById('rcBody');
   if (!RC_ROWS.length){
     rcLocCols_();
-    tb.innerHTML = '<tr class="empty-row"><td colspan="16">' + (RC_IS_ADV ? 'No items in the cart yet — use “Add Item to Cart” above.' : 'Select a PO to load its items.') + '</td></tr>';
+    tb.innerHTML = '<tr class="empty-row"><td colspan="17">' + (RC_IS_ADV ? 'No items in the cart yet — use “Add Item to Cart” above.' : 'Select a PO to load its items.') + '</td></tr>';
     rcCartTitle();
     return;
   }
@@ -4459,7 +4460,7 @@ function rcRenderRows(){
     if (r.cart){
       return '<tr id="rcTr' + k + '"><td>' + n + '</td><td>—</td><td class="cart-cell">' + (r.itemCode ? '<b>' + esc(r.itemCode) + '</b> — ' : '') + esc(r.desc) + '</td>' +
         '<td class="cart-cell">' + esc(r.unit || '—') + '</td><td>—</td><td>—</td><td class="cart-cell"><b>' + r.qty + '</b></td>' +
-        '<td class="cart-cell">' + Number(r.cost || 0).toFixed(2) + '</td>' +
+        '<td class="cart-cell">' + Number(r.cost || 0).toFixed(2) + '</td>' + rcTotCell_(r) +
         '<td class="cart-cell">' + (RC_CATERING ? '<span style="color:#aaa">— not stocked —</span>' : (r.noExp ? 'No expiry' : esc(r.exp))) + '</td>' + rcRemCell_(r) + '<td>—</td>' +
         '<td><button type="button" class="btn btn-del btn-sm" title="Remove from cart" onclick="rcRemoveRow(' + k + ')">✕</button></td></tr>';
     }
@@ -4503,13 +4504,27 @@ function rcRenderRows(){
       '<td>' + (r.first && r.ordered != null ? r.ordered : '') + '</td>' +
       '<td class="' + (r.first && r.balance != null ? balCls : '') + '">' + (r.first && r.balance != null ? r.balance : r.free ? 'free' : (r.locked ? '↑ same line' : '—')) + '</td>' +
       '<td><input type="number" min="0" step="1" value="' + (r.qty || 0) + '" oninput="rcSet(' + k + ',\'qty\',this.value)"/></td>' +
-      '<td><input type="number" min="0" step="0.01" value="' + (r.cost || 0) + '" ' + (r.locked ? 'readonly' : '') + ' oninput="rcSet(' + k + ',\'cost\',this.value)"/></td>' +
+      '<td><input type="number" min="0" step="0.01" value="' + (r.cost || 0) + '" ' + (r.locked ? 'readonly' : '') + ' oninput="rcSet(' + k + ',\'cost\',this.value)"/></td>' + rcTotCell_(r) +
       (RC_CATERING ? '<td style="color:#aaa">— not stocked —</td>' : hasParts ? '<td style="color:#1a5e20;font-size:.8rem">per piece (see breakdown)</td>' : '<td><div class="exp-wrap"><input type="date" id="rcExp' + k + '" value="' + esc(r.exp) + '" ' + (r.noExp ? 'disabled' : '') + ' onchange="rcSet(' + k + ',\'exp\',this.value)"/>' +
         '<label><input type="checkbox" ' + (r.noExp ? 'checked' : '') + ' onchange="rcSet(' + k + ',\'noExp\',this.checked)"/> No exp.</label></div></td>') +
       rcRemCell_(r) +
       '<td style="text-align:center">' + (r.locked && r.first ? '<input type="checkbox" ' + (r.cancel ? 'checked' : '') + ' onchange="rcSet(' + k + ',\'cancel\',this.checked)" style="width:auto"/>' : '—') + '</td>' +
       '<td style="white-space:nowrap">' + brkBtn + ' ' + batchBtn + ' ' + freeBtn + ' ' + delBtn + '</td></tr>';
-  }).join('');
+  }).join('') + rcTotRow_();
+}
+// Total Cost of what is received now (qty × unit cost) — to check against the DR / invoice
+function rcPeso_(v){ return '₱' + (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function rcTotCell_(r){ return '<td id="rcTot' + r.key + '" style="text-align:right;font-weight:700;white-space:nowrap">' + rcPeso_((Number(r.qty) || 0) * (Number(r.cost) || 0)) + '</td>'; }
+function rcGrand_(){ return RC_ROWS.reduce(function(a, r){ return a + (Number(r.qty) || 0) * (Number(r.cost) || 0); }, 0); }
+function rcTotRow_(){
+  var n = RC_ROWS.filter(function(r){ return Number(r.qty) > 0; }).length;
+  return '<tr style="background:#eef5ff"><td colspan="8" style="text-align:right;font-weight:800;color:#1a3a5c">TOTAL COST of this delivery (<span id="rcGrandN">' + n + ' item' + (n === 1 ? '' : 's') + '</span> received)</td>' +
+    '<td id="rcGrand" style="text-align:right;font-weight:800;color:#1a3a5c;white-space:nowrap;font-size:1rem">' + rcPeso_(rcGrand_()) + '</td><td colspan="8"></td></tr>';
+}
+function rcTotUpd_(r){
+  var c = document.getElementById('rcTot' + r.key); if (c) c.textContent = rcPeso_((Number(r.qty) || 0) * (Number(r.cost) || 0));
+  var g = document.getElementById('rcGrand'); if (g) g.textContent = rcPeso_(rcGrand_());
+  var gn = document.getElementById('rcGrandN'); if (gn){ var n = RC_ROWS.filter(function(x){ return Number(x.qty) > 0; }).length; gn.textContent = n + ' item' + (n === 1 ? '' : 's'); }
 }
 
 // ── LOT breakdown ───────────────────────────────────────────────────────────
