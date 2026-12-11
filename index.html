@@ -1190,7 +1190,8 @@ body .pt-gray{background:linear-gradient(135deg,#aab7b8,#717d7e) !important}
         <div class="fg"><label>Requisitioning Office / Dept.</label><input type="text" id="rcReqOff" placeholder="e.g. Pharmacy Dept."/></div>
         <div class="fg"><label>Responsibility Center Code</label><input type="text" id="rcResp" placeholder="e.g. RC-001"/></div>
         <div class="fg"><label>Location / Storage <span class="req">*</span></label>
-          <div class="sc"><input class="sc-in" id="rcLoc_in" type="text" placeholder="Type to search location…" autocomplete="off"/><ul class="sc-drop" id="rcLoc_ul"></ul></div></div>
+          <div class="sc"><input class="sc-in" id="rcLoc_in" type="text" placeholder="Type to search location…" autocomplete="off"/><ul class="sc-drop" id="rcLoc_ul"></ul></div>
+          <label class="noexp" style="margin-top:6px;display:inline-flex;align-items:center;gap:6px;font-weight:600;cursor:pointer" title="Untick when the items of this delivery go to different buildings / locations — then pick the location of each item"><input type="checkbox" id="rcLocSame" checked onchange="rcLocSameChange(this.checked)" style="width:auto"/> Same location for all items</label></div>
       </div>
     </div>
 
@@ -1221,7 +1222,7 @@ body .pt-gray{background:linear-gradient(135deg,#aab7b8,#717d7e) !important}
         <table class="tbl">
           <thead><tr>
             <th style="width:26px">#</th><th style="min-width:150px">PO Description</th><th style="min-width:230px">Assigned Code / Item</th><th>Unit</th><th>Ordered</th><th>Balance</th>
-            <th style="width:100px">Qty Received</th><th style="width:100px">Unit Cost</th><th style="width:200px">Expiry Date</th><th style="min-width:150px" title="Anything to note about this item — e.g. the BRAND delivered">Remarks / Brand</th><th class="rc-bt" style="min-width:130px" title="Batch / Lot number on the box (DRUGS AND MEDS)">Batch/Lot #</th>
+            <th style="width:100px">Qty Received</th><th style="width:100px">Unit Cost</th><th style="width:200px">Expiry Date</th><th class="rc-locc" style="min-width:190px;display:none" title="Where this item is stored (when the items go to different locations)">Location</th><th style="min-width:130px" title="The BRAND delivered">Brand</th><th style="min-width:150px" title="Anything else to note about this item">Remarks</th><th class="rc-bt" style="min-width:130px" title="Batch / Lot number on the box (DRUGS AND MEDS)">Batch/Lot #</th>
             <th style="width:70px" title="Close out whatever is left of this line's balance">Cancel<br/>Bal.</th><th style="width:90px"></th>
           </tr></thead>
           <tbody id="rcBody"></tbody>
@@ -4095,7 +4096,7 @@ async function rcSaveDraft(){
   var rows = RC_ROWS.map(function(r){ var x = Object.assign({}, r); delete x.key; return x; });
   var btn = document.getElementById('rcDraftBtn'); btn.disabled = true; btn.textContent = 'Saving…';
   var r = await sb.rpc('save_receive_draft', { p: { id: RC_DRAFT_ID || '', kind: RC_IS_ADV ? 'ADVANCE' : 'PO', category: RC_CAT, po_number: RC_PO || '',
-    supplier: document.getElementById('rcSup_in').value.trim(), payload: { hdr: hdr, rows: rows, po: RC_PO, adv: RC_IS_ADV, dr: RC_DR } } });
+    supplier: document.getElementById('rcSup_in').value.trim(), payload: { hdr: hdr, rows: rows, po: RC_PO, adv: RC_IS_ADV, dr: RC_DR, locSame: RC_LOC_SAME } } });
   btn.disabled = false; btn.textContent = '📝 Save Draft';
   if (r.error){ rcAlert('error', esc(errText(r.error)) + (/receive_draft/.test(errText(r.error)) ? ' — has update 52 been run?' : '')); return; }
   RC_DRAFT_ID = r.data.id;
@@ -4127,6 +4128,7 @@ async function rcOpenDraft(id){
   }
   RC_HDR_IDS.forEach(function(k){ if (hdr[k] != null && (k !== 'rcFund' || pl.adv)) document.getElementById(k).value = hdr[k]; });
   RC_DRAFT_ID = d.id; RC_DR = pl.dr || null;
+  RC_LOC_SAME = pl.locSame !== false; document.getElementById('rcLocSame').checked = RC_LOC_SAME;
   rcRenderRows();
   document.getElementById('rcDraftList').style.display = 'none';
   rcAlert('ok', '📂 Draft opened' + (pl.po ? ' — PO <b>' + esc(pl.po) + '</b>' : '') + ' (saved ' + esc(String(d.saved_at || '').replace('T', ' ').slice(0, 16)) + ' by ' + esc(d.saved_by || '') + '). Check it, then 💾 Save — or 📝 Save Draft again.' +
@@ -4411,8 +4413,30 @@ function rcPickItem(key, txt){
   var u = document.getElementById('rcUnit' + key); if (u) u.textContent = r.unit || '—';
 }
 
+// Location per item (update 116): shown only when "Same location for all items" is unticked; blank = the location above
+var RC_LOC_SAME = true;
+function rcLocShow_(){ return !RC_LOC_SAME && !RC_CATERING && !RC_INOUT; }
+function rcLocCols_(){
+  var dl = document.getElementById('rcLocDl');
+  if (!dl){ dl = document.createElement('datalist'); dl.id = 'rcLocDl'; document.body.appendChild(dl); }
+  dl.innerHTML = RC_LOCS.map(function(l){ return '<option value="' + esc(l.display) + '"></option>'; }).join('');
+  var on = rcLocShow_();
+  document.querySelectorAll('#receiveMain th.rc-locc').forEach(function(th){ th.style.display = on ? '' : 'none'; });
+}
+function rcLocSameChange(on){
+  RC_LOC_SAME = !!on;
+  var cb = document.getElementById('rcLocSame'); if (cb) cb.checked = RC_LOC_SAME;
+  if (!RC_LOC_SAME){ var hd = document.getElementById('rcLoc_in').value.trim(); RC_ROWS.forEach(function(r){ if (!r.loc) r.loc = hd; }); }
+  rcRenderRows();
+}
 function rcRemCell_(r){
-  return '<td><input type="text" class="rc-rem" maxlength="200" placeholder="e.g. Brand: …" title="Remarks for this item — e.g. the BRAND delivered" value="' +
+  var bad = r.loc && !rcLocFromDisplay(r.loc);
+  return (rcLocShow_() ? '<td><input type="text" class="rc-rem" list="rcLocDl" placeholder="Same as above" title="Location of this item — blank = the Location / Storage above" value="' + esc(r.loc || '') + '"' +
+      (bad ? ' style="border-color:#c62828;background:#fff5f5"' : '') + ' oninput="rcSet(' + r.key + ',\'loc\',this.value)" onchange="rcRenderRows()"/>' +
+      (bad ? '<div class="rc-sub" style="color:#c62828">pick from the list</div>' : '') + '</td>' : '') +
+    '<td><input type="text" class="rc-rem" maxlength="120" placeholder="Brand" title="The BRAND delivered" value="' +
+    esc(r.brand || '') + '" oninput="rcSet(' + r.key + ',\'brand\',this.value)"/></td>' +
+    '<td><input type="text" class="rc-rem" maxlength="200" placeholder="Remarks" title="Anything else to note about this item" value="' +
     esc(r.remarks || '') + '" oninput="rcSet(' + r.key + ',\'remarks\',this.value)"/></td>' +
     '<td class="rc-bt"><input type="text" class="rc-rem" maxlength="60" placeholder="Batch / Lot #" value="' + esc(r.batchNo || '') + '" oninput="rcSet(' + r.key + ',\'batchNo\',this.value)"/></td>';
 }
@@ -4421,11 +4445,13 @@ function rcRenderRows(){
   rcDrSummary();
   var tb = document.getElementById('rcBody');
   if (!RC_ROWS.length){
-    tb.innerHTML = '<tr class="empty-row"><td colspan="13">' + (RC_IS_ADV ? 'No items in the cart yet — use “Add Item to Cart” above.' : 'Select a PO to load its items.') + '</td></tr>';
+    rcLocCols_();
+    tb.innerHTML = '<tr class="empty-row"><td colspan="16">' + (RC_IS_ADV ? 'No items in the cart yet — use “Add Item to Cart” above.' : 'Select a PO to load its items.') + '</td></tr>';
     rcCartTitle();
     return;
   }
   rcCartTitle();
+  rcLocCols_();
   var n = 0;
   tb.innerHTML = RC_ROWS.map(function(r){
     n++;
@@ -4702,7 +4728,7 @@ function rcSave(){
   if (!date){ rcAlert('error', 'Date Received is required.'); return; }
   if (!RC_IS_ADV && !RC_PO){ rcAlert('error', 'Please select a PO number.'); return; }
   if (RC_SUPPLIERS.indexOf(supplier) === -1 && !(RC_PO && RC_PO_MAP[RC_PO] && RC_PO_MAP[RC_PO].supplier === supplier)){ rcAlert('error', 'Pick the Supplier from the list.'); return; }
-  if (!loc && !RC_CATERING){ rcAlert('error', 'Pick the Location / Storage from the list.'); return; }
+  if (!loc && !RC_CATERING && (RC_LOC_SAME || RC_ROWS.some(function(r){ return r.qty > 0 && !rcLocFromDisplay(r.loc); }))){ rcAlert('error', 'Pick the Location / Storage from the list.'); return; }
 
   var items = [], cancels = [], perLine = {};
   for (var i = 0; i < RC_ROWS.length; i++){
@@ -4719,7 +4745,12 @@ function rcSave(){
       var bal = RC_ROWS.filter(function(x){ return x.poLineId === r.poLineId && x.first; })[0].balance;
       if (perLine[r.poLineId] > bal){ rcAlert('error', esc(r.itemCode) + ': total Qty Received (' + perLine[r.poLineId] + ') is more than the PO balance (' + bal + ').'); return; }
     }
-    var itm = { po_line_id: r.free ? null : r.poLineId, free_goods: !!r.free, free_of_line: r.free ? r.poLineId : null, item_code: r.itemCode, description: r.desc, unit: r.unit, qty_received: r.qty, unit_cost: r.free ? 0 : r.cost, expiry_date: (r.noExp || RC_CATERING || rParts) ? '' : r.exp, remarks: String(r.remarks || '').trim(), batch_no: rcShowBatch_() ? String(r.batchNo || '').trim() : '' };
+    var itm = { po_line_id: r.free ? null : r.poLineId, free_goods: !!r.free, free_of_line: r.free ? r.poLineId : null, item_code: r.itemCode, description: r.desc, unit: r.unit, qty_received: r.qty, unit_cost: r.free ? 0 : r.cost, expiry_date: (r.noExp || RC_CATERING || rParts) ? '' : r.exp, remarks: String(r.remarks || '').trim(), brand: String(r.brand || '').trim(), batch_no: rcShowBatch_() ? String(r.batchNo || '').trim() : '' };
+    if (rcLocShow_() && String(r.loc || '').trim()){
+      itm.location = rcLocFromDisplay(r.loc);
+      if (!itm.location){ rcAlert('error', 'Pick the Location of ' + esc(r.itemCode || r.desc) + ' from the list (or leave it blank for the location above).'); return; }
+      if (itm.location === loc) delete itm.location;
+    }
     if (r.conv && !rParts){ itm.conv_factor = r.conv.f; itm.conv_unit = r.conv.u; }
     if (rParts) itm.parts = rParts.map(function(p){ return { item_code: p.code || '', description: p.desc, unit: p.unit, qty: p.qty, unit_cost: p.cost === '' ? null : p.cost, expiry_date: p.exp || '', serial_no: p.sn || '' }; });
     items.push(itm);
@@ -4818,6 +4849,7 @@ function rcResetForm(keepAlert){
   document.getElementById('rcDate').value = ymd(new Date());
   document.getElementById('rcPill').classList.remove('show');
   RC_PO = null; RC_CATERING = RC_CAT === 'CATERING'; RC_ROWS = []; RC_DRAFT_ID = null; RC_DR = null;
+  RC_LOC_SAME = true; var lsCb = document.getElementById('rcLocSame'); if (lsCb) lsCb.checked = true;
   if (RC_IS_ADV) rcAdvClear();
   rcRenderRows();
   if (!keepAlert){ document.getElementById('rcOk').style.display = 'none'; document.getElementById('rcEr').style.display = 'none'; }
@@ -7888,7 +7920,10 @@ async function apRcvOpen(key){
     var h = await sb.from('receipts').select('*').eq('receive_id', id).maybeSingle();
     if (h.error) throw h.error;
     if (!h.data){ apMsg('err', 'Receipt "' + esc(id) + '" was not found.'); return; }
-    var lines = await fetchAll(function(){ return sb.from('v_receipt_lines').select('receipt_line_id,item_code,description,unit,qty_received,unit_cost,expiry_date,location,remarks,batch_no,free_goods').eq('receive_id', id).order('receipt_line_id'); });
+    var lnCols = 'receipt_line_id,item_code,description,unit,qty_received,unit_cost,expiry_date,location,remarks,batch_no,free_goods', lines;
+    try { lines = await fetchAll(function(){ return sb.from('v_receipt_lines').select(lnCols + ',brand,line_location').eq('receive_id', id).order('receipt_line_id'); }); }
+    catch(eLn){ lines = await fetchAll(function(){ return sb.from('v_receipt_lines').select(lnCols).eq('receive_id', id).order('receipt_line_id'); }); }   // before update 116
+    var trail = null; try { var tq = await sb.from('v_po_trail').select('trail_id,status,date_transmitted,date_returned').eq('receive_id', id).order('trail_id').limit(1); trail = (tq.data || [])[0] || null; } catch(eTr){}
     var ids = lines.map(function(l){ return l.receipt_line_id; });
     var lots = ids.length ? await fetchAll(function(){ return sb.from('inventory_lots').select('receipt_line_id,qty_in,qty_on_hand').in('receipt_line_id', ids).order('id'); }) : [];
     var issued = {}; lots.forEach(function(l){ issued[l.receipt_line_id] = (issued[l.receipt_line_id] || 0) + apNum(l.qty_in) - apNum(l.qty_on_hand); });
@@ -7904,11 +7939,32 @@ async function apRcvOpen(key){
     var conv = {};
     try { (await fetchAll(function(){ return sb.from('v_iar_lines').select('receipt_line_id,conv_factor,po_unit').eq('receive_id', id).is('part_id', null); }))
             .forEach(function(x){ if (x.conv_factor && Number(x.conv_factor) !== 1) conv[x.receipt_line_id] = { f: Number(x.conv_factor), u: x.po_unit || '' }; }); } catch(eCv){}
-    AP_CUR = { kind: 'rcv', conv: conv, h: h.data, lines: lines, issued: issued, parts: parts, stocked: lots.length > 0, del: {}, poLines: poLines, poH: poH, addOpen: false, addv: {} };
+    AP_CUR = { kind: 'rcv', trail: trail, conv: conv, h: h.data, lines: lines, issued: issued, parts: parts, stocked: lots.length > 0, del: {}, poLines: poLines, poH: poH, addOpen: false, addv: {} };
     apRcvRender();
   } catch(e){ apMsg('err', esc(errText(e))); }
 }
 function apRound_(v){ return Math.round(Number(v) * 10000) / 10000; }
+// PO Trail of this IAR: the Approver corrects the date transmitted to Acctg / date returned (update 116)
+function apRcvTrailBox_(c){
+  var t = c.trail; if (!t || !t.date_transmitted) return '';
+  return '<div style="margin:8px 0 12px;padding:10px 12px;background:#f4f8ff;border:1px solid #cfe0f5;border-radius:10px">' +
+    '<div style="font-weight:800;color:#1a3a5c;margin-bottom:6px">📨 Transmittal to Acctg <span class="ap-tag">' + esc(t.status === 'TRANSMITTED' ? 'ACCTG FOR RECORDING' : t.status) + '</span></div>' +
+    '<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end">' +
+      '<div style="width:210px">' + apField('Date transmitted to Acctg', 'apTrD', String(t.date_transmitted || '').slice(0, 10), { type: 'date' }) + '</div>' +
+      (t.date_returned ? '<div style="width:210px">' + apField('Date returned to MMS', 'apTrR', String(t.date_returned).slice(0, 10), { type: 'date' }) + '</div>' : '') +
+      '<button class="ap-btn" style="margin-bottom:2px" onclick="apRcvTrailSave()">💾 Save date</button></div>' +
+    '<p class="ap-hint" style="margin:6px 0 0">Change it when TRANSMIT was clicked earlier than the papers really went to Acctg (e.g. clicked Friday, transmitted Monday). The reprinted transmittal uses the new date.</p></div>';
+}
+async function apRcvTrailSave(){
+  var c = AP_CUR, t = c && c.trail; if (!t) return;
+  var d = apVal('apTrD'), r = document.getElementById('apTrR') ? apVal('apTrR') : null;
+  if (!d){ apMsg('err', 'Set the date transmitted.'); return; }
+  var res = await sb.rpc('apv_trail_set_dates', { p_trail_id: t.trail_id, p_transmitted: d, p_returned: r || null });
+  if (res.error){ apMsg('err', esc(errText(res.error)) + (/apv_trail_set_dates/.test(errText(res.error)) ? ' — run update 116 in Supabase first.' : '')); return; }
+  if (!res.data.changed){ apMsg('ok', 'No change.'); return; }
+  t.date_transmitted = res.data.date_transmitted; t.date_returned = res.data.date_returned;
+  apMsg('ok', '✔ ' + esc(c.h.receive_id) + ': date transmitted to Acctg is now <b>' + esc(toMDY(t.date_transmitted)) + '</b>' + (t.date_returned ? ', returned ' + esc(toMDY(t.date_returned)) : '') + '. Saved in the Edit Log.');
+}
 function apRcvRender(){
   var c = AP_CUR, h = c.h;
   var html = apDl('apSupDl', AP_LISTS.sup.map(function(s){ return s.supplier_name; })) +
@@ -7920,22 +7976,24 @@ function apRcvRender(){
       apFundSel('Fund Cluster', 'apRcFund', h.fund_cluster) + apField('Requisitioning Office', 'apRcReq', h.req_office) +
       apField('Responsibility Code', 'apRcResp', h.resp_code) + apField('Location', 'apRcLoc', h.location, { ro: true }) +
       (h.receipt_type === 'PO' ? apField('IAR No.', 'apRcIar', h.iar_no || '') : '') + '</div>' +
-    '<p class="ap-hint">To move stock to another location, use the 🔁 Transfer of Item tab.</p>' +
-    '<div class="ap-h">Items received</div><div class="ap-scroll"><table class="ap-tbl"><thead><tr><th>Item</th><th>Unit</th><th>Qty Received</th><th>Already Issued</th><th>Unit Cost</th><th>Expiry</th><th>Remarks / Brand</th><th>Batch/Lot #</th><th>Remove</th></tr></thead><tbody>';
+    '<p class="ap-hint">To move stock to another location, use the 🔁 Transfer of Item tab.</p>' + apRcvTrailBox_(c) +
+    '<div class="ap-h">Items received</div><div class="ap-scroll"><table class="ap-tbl"><thead><tr><th>Item</th><th>Unit</th><th>Qty Received</th><th>Already Issued</th><th>Unit Cost</th><th>Expiry</th><th>Brand</th><th>Remarks</th><th>Batch/Lot #</th><th>Remove</th></tr></thead><tbody>';
   c.lines.forEach(function(l){
     var id = l.receipt_line_id, del = !!c.del[id], iss = c.issued[id] || 0, pp = c.parts[id], cv = c.conv && c.conv[id];
     html += '<tr class="' + (del ? 'del' : '') + '"><td>' + (l.item_code.indexOf('AUTO-') === 0 ? '' : '<b>' + esc(l.item_code) + '</b> ') + esc(l.description) + (l.free_goods ? ' <span class="ap-tag" style="background:#f0e6ff;color:#6a1fb0">🎁 FREE GOODS</span>' : '') +
-        (pp ? '<div class="ap-ro" style="font-size:.78rem;margin-top:3px">🧩 LOT with a breakdown of ' + pp.length + ' piece(s) — listed below</div>' : '') + '</td><td>' + esc(l.unit || '') + '</td>' +
+        (pp ? '<div class="ap-ro" style="font-size:.78rem;margin-top:3px">🧩 LOT with a breakdown of ' + pp.length + ' piece(s) — listed below</div>' : '') +
+        (l.line_location && l.line_location !== h.location ? '<div class="ap-ro" style="font-size:.78rem;margin-top:3px">📍 ' + esc(l.line_location) + '</div>' : '') + '</td><td>' + esc(l.unit || '') + '</td>' +
       (cv ? '<td><input type="number" id="apRlQ' + id + '" value="' + apRound_(l.qty_received * cv.f) + '" readonly title="Received with a unit conversion — remove the line and receive again to change the qty"/>' +
               '<div class="ap-ro" style="font-size:.72rem;color:#0f5132">= ' + apRound_(l.qty_received) + ' ' + esc(cv.u || 'PO unit') + ' (1 ' + esc(cv.u || '') + ' = ' + cv.f + ' ' + esc(l.unit || '') + ')</div></td>'
           : '<td><input type="number" min="0" id="apRlQ' + id + '" value="' + l.qty_received + '"' + (pp ? ' readonly title="LOT with a breakdown — remove the line and receive again to change it"' : '') + '/></td>') +
       '<td>' + (iss ? '<b>' + iss + '</b>' + (pp ? ' pc' : '') : '0') + '</td>' +
       '<td><input type="number" min="0" step="0.0001" id="apRlU' + id + '" value="' + (cv ? apRound_(l.unit_cost / cv.f) : l.unit_cost) + '"' + (cv ? ' title="per ' + esc(l.unit || '') + ' (the PO cost per ' + esc(cv.u || '') + ' ÷ ' + cv.f + ')"' : '') + '/></td>' +
       (pp ? '<td class="ap-ro">per piece</td>' : '<td><input type="date" id="apRlE' + id + '" value="' + esc(l.expiry_date || '') + '"/></td>') +
-      '<td><input type="text" id="apRlR' + id + '" maxlength="200" value="' + esc(l.remarks || '') + '" placeholder="e.g. Brand: …"/></td>' +
+      '<td><input type="text" id="apRlBr' + id + '" maxlength="120" value="' + esc(l.brand || '') + '" placeholder="Brand"/></td>' +
+      '<td><input type="text" id="apRlR' + id + '" maxlength="200" value="' + esc(l.remarks || '') + '" placeholder="Remarks"/></td>' +
       '<td><input type="text" id="apRlB' + id + '" maxlength="60" value="' + esc(l.batch_no || '') + '" placeholder="Batch / Lot #"/></td>' +
       '<td>' + (iss > 0 ? '<span class="ap-ro">already issued</span>' : '<input type="checkbox" ' + (del ? 'checked' : '') + ' onchange="AP_CUR.del[' + id + ']=this.checked;this.closest(\'tr\').className=this.checked?\'del\':\'\'"/>') + '</td></tr>';
-    if (pp) html += '<tr><td colspan="9" style="background:#f8fafc;padding:8px 10px 10px 24px">' + apRcvPartsHtml_(l, pp) + '</td></tr>';
+    if (pp) html += '<tr><td colspan="10" style="background:#f8fafc;padding:8px 10px 10px 24px">' + apRcvPartsHtml_(l, pp) + '</td></tr>';
   });
   html += '</tbody></table></div><p class="ap-hint" style="margin-top:8px">Received qty can\'t go below what was already issued. Changing it also updates the PO balance, the batch and the stock card.</p>' +
     '<div class="ap-actions"><button class="ap-btn green" onclick="apRcvSave()">💾 Save receipt changes</button>' +
@@ -8039,10 +8097,13 @@ async function apRcvSave(){
     var ir = await sb.rpc('apv_set_iar_no', { p_receive_id: c.h.receive_id, p_iar_no: iarEl.value.trim() });
     if (ir.error){ apMsg('err', esc(errText(ir.error))); return; }
   }
-  var remCh = c.lines.filter(function(l){ var el = document.getElementById('apRlR' + l.receipt_line_id), eb = document.getElementById('apRlB' + l.receipt_line_id);
-    return el && !c.del[l.receipt_line_id] && (el.value.trim() !== String(l.remarks || '').trim() || (eb && eb.value.trim().toUpperCase() !== String(l.batch_no || '').trim())); })
-    .map(function(l){ var eb = document.getElementById('apRlB' + l.receipt_line_id);
-      return { id: l.receipt_line_id, remarks: document.getElementById('apRlR' + l.receipt_line_id).value.trim(), batch_no: eb ? eb.value.trim() : (l.batch_no || '') }; });
+  var remCh = c.lines.filter(function(l){ var el = document.getElementById('apRlR' + l.receipt_line_id), eb = document.getElementById('apRlB' + l.receipt_line_id), ebr = document.getElementById('apRlBr' + l.receipt_line_id);
+    return el && !c.del[l.receipt_line_id] && (el.value.trim() !== String(l.remarks || '').trim() || (eb && eb.value.trim().toUpperCase() !== String(l.batch_no || '').trim()) ||
+      (ebr && ebr.value.trim() !== String(l.brand || '').trim())); })
+    .map(function(l){ var eb = document.getElementById('apRlB' + l.receipt_line_id), ebr = document.getElementById('apRlBr' + l.receipt_line_id);
+      var o = { id: l.receipt_line_id, remarks: document.getElementById('apRlR' + l.receipt_line_id).value.trim(), batch_no: eb ? eb.value.trim() : (l.batch_no || '') };
+      if (ebr && ebr.value.trim() !== String(l.brand || '').trim()) o.brand = ebr.value.trim();
+      return o; });
   if (remCh.length){
     var rr = await sb.rpc('apv_receipt_remarks', { p_receive_id: c.h.receive_id, p: remCh });
     if (rr.error){ apMsg('err', esc(errText(rr.error))); return; }
@@ -8630,11 +8691,11 @@ async function rpRun(){
       if (!key){ rpMsg('err', 'Type an item code, PO number or end user first.'); document.getElementById('rpOut').innerHTML = ''; return; }
       var r2 = await sb.rpc('report_stock_card', { p_mode: mode, p_key: key, p_from: from, p_to: to, p_unit: rpSU() }); if (r2.error) throw r2.error; var s = r2.data;
       var period = ((from || to) ? ' · ' + (from || 'start') + ' to ' + (to || 'today') : '') + rpSUText();
-      var cardCols = ['Date','End User / Supplier','RIS No. / PO Number','Qty (+ in / − out)','Running Balance','Unit Cost','Brand / Remarks'];
+      var cardCols = ['Date','End User / Supplier','RIS No. / PO Number','Qty (+ in / − out)','Running Balance','Unit Cost','Brand','Remarks'];
       var uc = function(v){ return v == null || v === '' ? '' : '₱' + Number(v).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
       if (mode === 'item'){
-        var rows = (s.rows || []).map(function(x){ return [x.date, x.party, x.reference, rpSigned(x.qty), x.balance, uc(x.unit_cost), x.brand || '']; });
-        if (from) rows.unshift([from, 'OPENING BALANCE', '', '', s.opening, '', '']);
+        var rows = (s.rows || []).map(function(x){ return [x.date, x.party, x.reference, rpSigned(x.qty), x.balance, uc(x.unit_cost), x.brand || '', x.remarks || '']; });
+        if (from) rows.unshift([from, 'OPENING BALANCE', '', '', s.opening, '', '', '']);
         var lp = s.latest_price;
         RP_CUR = { title: 'Stock Card — ' + s.item.code, sub: s.item.desc + ' · Unit: ' + (s.item.unit || '') + period,
           kv: [['Stock on hand now', s.on_hand],
@@ -8645,7 +8706,7 @@ async function rpRun(){
           sections: (s.items || []).map(function(it){
             return { heading: (it.item_code.indexOf('AUTO-') === 0 ? '' : it.item_code + ' — ') + it.description +
                        (it.from_lot ? ' (piece from LOT: ' + it.from_lot + ' — received ' + it.delivered + ' ' + (it.unit || '') + ')' : ' (ordered ' + it.ordered + ', delivered ' + it.delivered + ')'),
-                     cols: cardCols, rows: (it.rows || []).map(function(x){ return [x.date, x.party, x.reference, rpSigned(x.qty), x.balance, uc(x.unit_cost), x.brand || '']; }), cls: [null, null, null, rpSign, null] };
+                     cols: cardCols, rows: (it.rows || []).map(function(x){ return [x.date, x.party, x.reference, rpSigned(x.qty), x.balance, uc(x.unit_cost), x.brand || '', x.remarks || '']; }), cls: [null, null, null, rpSign, null] };
           }) };
       } else {
         RP_CUR = { title: 'Issuances to ' + s.end_user, sub: 'All RIS lines tagged to this end user' + period,
@@ -8766,17 +8827,19 @@ async function rpRun(){
     }
     if (t === 'rcvlist'){
       var f2 = apVal('rpFrom'), t2 = apVal('rpTo'), su = rpSU(), supF2 = apVal('rpSup').toUpperCase(), q2 = apVal('rpSearch').toLowerCase();
-      var rl = await fetchAll(function(){ var q = sb.from('v_receipt_lines').select('receive_id,receipt_type,date,po_number,supplier,item_code,description,unit,qty_received,expiry_date,batch_no,remarks,iar_no,invoice_no,location,category,free_goods');
+      var rlCols = 'receive_id,receipt_type,date,po_number,supplier,item_code,description,unit,qty_received,expiry_date,batch_no,remarks,iar_no,invoice_no,location,category,free_goods';
+      var rlQ = function(cols){ return fetchAll(function(){ var q = sb.from('v_receipt_lines').select(cols);
         if (f2) q = q.gte('date', f2); if (t2) q = q.lte('date', t2); if (su) q = q.eq('category', su);
-        return q.order('date').order('receive_id').order('receipt_line_id'); });
+        return q.order('date').order('receive_id').order('receipt_line_id'); }); };
+      var rl; try { rl = await rlQ(rlCols + ',brand,line_location'); } catch(eRl){ rl = await rlQ(rlCols); }   // brand / line_location: update 116
       rl = rl.filter(function(x){ return (!supF2 || String(x.supplier || '').toUpperCase().indexOf(supF2) !== -1) &&
-        (!q2 || [x.po_number, x.item_code, x.description, x.remarks, x.batch_no, x.receive_id, x.iar_no].join(' ').toLowerCase().indexOf(q2) !== -1); });
+        (!q2 || [x.po_number, x.item_code, x.description, x.brand, x.remarks, x.batch_no, x.receive_id, x.iar_no].join(' ').toLowerCase().indexOf(q2) !== -1); });
       RP_CUR = { title: 'Receiving List', sub: (f2 ? toMDY(f2) : 'start') + ' to ' + (t2 ? toMDY(t2) : 'today') + rpSUText() + (supF2 ? ' · Supplier: ' + apVal('rpSup') : ''),
         kv: [['Lines', rl.length], ['Receipts (RCV)', sopUniq(rl.map(function(x){ return x.receive_id; })).length], ['Total qty', rl.reduce(function(a, x){ return a + (Number(x.qty_received) || 0); }, 0)]],
         sections: [{ cols: ['Date Received','PO No.','Supplier','Item Code','Item Description','Qty','Unit','Expiry Date','Batch / Lot #','Brand','Remarks','RCV No.','IAR No.','Invoice / DR','Location','Stock Unit'],
           rows: rl.map(function(x){ return [toMDY(x.date), x.po_number || (x.receipt_type === 'ADVANCE' ? 'ADVANCE' : ''), x.supplier, x.item_code, x.description, Number(x.qty_received) || 0, x.unit || '',
-            x.expiry_date ? toMDY(x.expiry_date) : 'no expiry', x.batch_no || '', x.remarks || '', x.free_goods ? 'FREE GOODS' : '',
-            x.receive_id, x.iar_no || '', x.invoice_no || '', x.location || '', x.category || '']; }) }] };
+            x.expiry_date ? toMDY(x.expiry_date) : 'no expiry', x.batch_no || '', x.brand || '', [x.remarks, x.free_goods ? 'FREE GOODS' : ''].filter(Boolean).join(' · '),
+            x.receive_id, x.iar_no || '', x.invoice_no || '', x.line_location || x.location || '', x.category || '']; }) }] };
     }
     if (t === 'month'){
       var mm = await sb.rpc('report_monthly', { p_from: apVal('rpFrom'), p_to: apVal('rpTo'), p_unit: rpSU() }); if (mm.error) throw mm.error;
